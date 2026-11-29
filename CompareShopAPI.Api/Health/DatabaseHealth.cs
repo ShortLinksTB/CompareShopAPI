@@ -32,22 +32,46 @@ public static class DatabaseStartup
         {
             using var scope = app.Services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<CompareShopDbContext>();
-            var applied = await db.Database.GetAppliedMigrationsAsync();
-            if (!applied.Contains(CountrySchemaStage, StringComparer.Ordinal))
-            {
-                var pending = await db.Database.GetPendingMigrationsAsync();
-                if (!pending.Contains(CountrySchemaStage, StringComparer.Ordinal))
-                    throw new InvalidOperationException($"Required staged migration '{CountrySchemaStage}' is not available.");
-                await db.Database.MigrateAsync(CountrySchemaStage);
-            }
-            await CountrySeed.SeedInitialAsync(db, typeof(CatalogSeedCommand).Assembly);
-            await db.Database.MigrateAsync(LegacyCountrySeedStage);
-            await db.Database.MigrateAsync();
+            await ApplyStagedMigrationsAsync(db);
         }
         catch (Exception ex)
         {
             app.Services.GetRequiredService<MigrationState>().Failed = true;
             app.Logger.LogError(ex, "Database migration failed; readiness unavailable");
         }
+    }
+
+    public static async Task ApplyMigrationsOnlyAsync(this WebApplication app)
+    {
+        using var scope = app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<CompareShopDbContext>();
+        var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("MigrationOnly");
+        var pending = (await db.Database.GetPendingMigrationsAsync()).ToArray();
+        if (pending.Length == 0)
+        {
+            logger.LogInformation("No pending database migrations.");
+            return;
+        }
+
+        logger.LogInformation("Applying {MigrationCount} pending database migrations.", pending.Length);
+        await ApplyStagedMigrationsAsync(db);
+        foreach (var migration in pending)
+            logger.LogInformation("Database migration applied: {Migration}", migration);
+        logger.LogInformation("Database migration completed successfully.");
+    }
+
+    private static async Task ApplyStagedMigrationsAsync(CompareShopDbContext db)
+    {
+        var applied = await db.Database.GetAppliedMigrationsAsync();
+        if (!applied.Contains(CountrySchemaStage, StringComparer.Ordinal))
+        {
+            var pending = await db.Database.GetPendingMigrationsAsync();
+            if (!pending.Contains(CountrySchemaStage, StringComparer.Ordinal))
+                throw new InvalidOperationException($"Required staged migration '{CountrySchemaStage}' is not available.");
+            await db.Database.MigrateAsync(CountrySchemaStage);
+        }
+        await CountrySeed.SeedInitialAsync(db, typeof(CatalogSeedCommand).Assembly);
+        await db.Database.MigrateAsync(LegacyCountrySeedStage);
+        await db.Database.MigrateAsync();
     }
 }

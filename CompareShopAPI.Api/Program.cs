@@ -33,7 +33,8 @@ using CompareShopAPI.Infrastructure.HomeShowcase;
 
 var seedCatalogRequested = CatalogSeedCommand.IsRequested(args);
 var matchingFixtureRequested = MatchingFixtureCommand.IsRequested(args);
-var builder = WebApplication.CreateBuilder(seedCatalogRequested || matchingFixtureRequested ? Array.Empty<string>() : args);
+var migrateOnlyRequested = args.Contains("--migrate-only", StringComparer.Ordinal);
+var builder = WebApplication.CreateBuilder(seedCatalogRequested || matchingFixtureRequested || migrateOnlyRequested ? Array.Empty<string>() : args);
 builder.Services.AddDbContext<CompareShopDbContext>(options => options.UseSqlServer(
     builder.Configuration.GetConnectionString("CompareShopDb") ?? "", sql => sql.CommandTimeout(5)));
 builder.Services.AddSingleton(TimeProvider.System);
@@ -151,6 +152,20 @@ builder.Services.AddOpenApi(options => options.AddSchemaTransformer((schema, con
 }));
 builder.Services.AddCompareShopTelemetry(builder.Configuration);
 var app = builder.Build();
+if (migrateOnlyRequested)
+{
+    try
+    {
+        await app.ApplyMigrationsOnlyAsync();
+        return;
+    }
+    catch (Exception ex)
+    {
+        app.Logger.LogError(ex, "One-off database migration failed.");
+        Environment.ExitCode = 1;
+        return;
+    }
+}
 if (await CatalogSeedCommand.TryRunAsync(args, app.Environment, app.Configuration, app.Services, app.Logger)) return;
 if (await MatchingFixtureCommand.TryRunAsync(args, app.Environment, app.Configuration, app.Services)) return;
 app.UseCors("UiClients");

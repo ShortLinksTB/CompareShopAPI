@@ -99,7 +99,7 @@ public sealed class EfArticleRepository(CompareShopDbContext db) : IArticleRepos
     private async Task<IReadOnlyList<PublicBlogArticleDto>> PublicDtos(IReadOnlyList<Article> rows,CancellationToken ct)
     {
         var ids=rows.Select(x=>x.Id).ToArray();var views=await db.ArticleViewDaily.Where(x=>ids.Contains(x.ArticleId)).GroupBy(x=>x.ArticleId).Select(g=>new{Id=g.Key,Total=g.Sum(x=>x.Views)}).ToDictionaryAsync(x=>x.Id,x=>x.Total,ct);
-        return rows.Select(x=>new PublicBlogArticleDto(x.Title,x.Slug,x.Category,x.Excerpt,x.Content,x.CoverFileId,DeserializeTags(x.TagsJson),x.AuthorName,x.PublishedAtUtc,x.UpdatedAtUtc,views.GetValueOrDefault(x.Id))).ToArray();
+        return rows.Select(x=>new PublicBlogArticleDto(x.Title,x.Slug,x.Category,x.Excerpt,x.Content,x.CoverFileId,DeserializeTags(x.TagsJson),x.AuthorName,x.PublishedAtUtc.HasValue?DateTime.SpecifyKind(x.PublishedAtUtc.Value,DateTimeKind.Utc):null,DateTime.SpecifyKind(x.UpdatedAtUtc,DateTimeKind.Utc),views.GetValueOrDefault(x.Id))).ToArray();
     }
     private static string[] DeserializeTags(string json)=>System.Text.Json.JsonSerializer.Deserialize<string[]>(json)??[];
     private static Guid? ParseCoverFileId(string? coverFileId)=>coverFileId is null?null:Guid.Parse(coverFileId);
@@ -109,12 +109,16 @@ public sealed class EfArticleRepository(CompareShopDbContext db) : IArticleRepos
     {
         var query = Ordered().Where(x => x.Status == ArticleStatus.Published);
         var total = await query.CountAsync(ct);
-        var items = await PublicProjection(query.Skip(Offset(page, pageSize)).Take(pageSize)).ToListAsync(ct);
+        var rows = await PublicProjection(query.Skip(Offset(page, pageSize)).Take(pageSize)).ToListAsync(ct);
+        var items = rows.Select(WithUtcTimestamps).ToArray();
         return new(items, page, pageSize, total, (int)Math.Ceiling(total / (double)pageSize));
     }
 
-    public Task<PublicArticleDto?> PublishedBySlug(string slug, CancellationToken ct) =>
-        PublicProjection(db.Articles.AsNoTracking().Where(x => x.Status == ArticleStatus.Published && x.Slug == slug)).SingleOrDefaultAsync(ct);
+    public async Task<PublicArticleDto?> PublishedBySlug(string slug, CancellationToken ct)
+    {
+        var row = await PublicProjection(db.Articles.AsNoTracking().Where(x => x.Status == ArticleStatus.Published && x.Slug == slug)).SingleOrDefaultAsync(ct);
+        return row is null ? null : WithUtcTimestamps(row);
+    }
 
     public async Task<AdminArticlePage> AdminList(int page, int pageSize, CancellationToken ct)
     {
@@ -194,4 +198,9 @@ public sealed class EfArticleRepository(CompareShopDbContext db) : IArticleRepos
                     && ban.NormalizedBrandName == product.Brand.Trim().ToUpper()))))
             .Select(relation => relation.ProductId).ToArray()));
     private static ArticleDto ToAdmin(Article x) => new(x.Id, x.Slug, x.Title, x.Excerpt, x.CoverImageUrl, x.AuthorSubject, x.AuthorName, x.AuthorAvatarUrl, x.ReadingMinutes, x.Content, x.Status, x.Seo, x.CreatedAtUtc, x.UpdatedAtUtc, x.PublishedAtUtc, x.ScheduledAtUtc, x.RelatedProducts.Select(p => p.ProductId).Order().ToArray());
+    private static PublicArticleDto WithUtcTimestamps(PublicArticleDto x) => x with
+    {
+        PublishedAtUtc = DateTime.SpecifyKind(x.PublishedAtUtc, DateTimeKind.Utc),
+        UpdatedAtUtc = DateTime.SpecifyKind(x.UpdatedAtUtc, DateTimeKind.Utc)
+    };
 }

@@ -362,6 +362,12 @@ public sealed class CatalogIntegrationTests(SqlServerTestFixture sqlServer)
             Assert.Equal(System.Net.HttpStatusCode.OK, offerResponse.StatusCode);
             using var offerJson = System.Text.Json.JsonDocument.Parse(await offerResponse.Content.ReadAsStringAsync());
             Assert.Equal(2, offerJson.RootElement.GetProperty("items").GetArrayLength());
+            var trackedOfferJson = offerJson.RootElement.GetProperty("items").EnumerateArray()
+                .Single(item => item.GetProperty("id").GetInt32() == trackedOffer.Id);
+            var updatedAtJson = trackedOfferJson.GetProperty("updatedAt").GetString()!;
+            Assert.EndsWith("Z", updatedAtJson);
+            Assert.Equal(DateTime.SpecifyKind(trackedOffer.UpdatedAtUtc, DateTimeKind.Utc).Ticks,
+                DateTime.Parse(updatedAtJson, null, System.Globalization.DateTimeStyles.RoundtripKind).Ticks);
             Assert.Equal(System.Net.HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/products/2147483647/offers")).StatusCode);
             Assert.Equal(System.Net.HttpStatusCode.OK, (await client.GetAsync("/api/v1/shops/north-shop")).StatusCode);
             Assert.Equal(System.Net.HttpStatusCode.NotFound, (await client.GetAsync("/api/v1/shops/missing")).StatusCode);

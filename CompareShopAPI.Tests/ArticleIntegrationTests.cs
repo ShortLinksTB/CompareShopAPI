@@ -54,7 +54,11 @@ public sealed class ArticleIntegrationTests(SqlServerTestFixture sqlServer)
             await repository.BlogTransition(created.Id, true, now.AddMinutes(2), default);
             Assert.Equal(1, (await repository.BlogPublished(1, 20, null, default)).TotalItems);
             Assert.Equal(1, (await repository.BlogPublished(1, 20, "shopping-tips", default)).TotalItems);
-            Assert.NotNull(await repository.BlogPublishedBySlug("my-blog", default));
+            var publicArticle = Assert.IsType<PublicBlogArticleDto>(await repository.BlogPublishedBySlug("my-blog", default));
+            Assert.Equal(DateTimeKind.Utc, publicArticle.PublishedAtUtc!.Value.Kind);
+            Assert.Equal(DateTimeKind.Utc, publicArticle.UpdatedAtUtc.Kind);
+            Assert.EndsWith("Z\"", System.Text.Json.JsonSerializer.Serialize(publicArticle.UpdatedAtUtc));
+            Assert.Equal(now.AddMinutes(2).Ticks, publicArticle.UpdatedAtUtc.Ticks);
             await repository.RecordBlogView("my-blog", DateOnly.FromDateTime(now), default);
             await repository.RecordBlogView("my-blog", DateOnly.FromDateTime(now), default);
             await repository.RecordBlogView("my-blog", DateOnly.FromDateTime(now.AddDays(-7)), default);
@@ -131,6 +135,12 @@ public sealed class ArticleIntegrationTests(SqlServerTestFixture sqlServer)
             await repository.Transition(article.Id, ArticleStatus.Published, null, ArticleStatus.Scheduled, "system:scheduler", dueAt, default);
             var visible = await repository.PublishedBySlug(article.Slug, default);
             Assert.NotNull(visible);
+            Assert.Equal(DateTimeKind.Utc, visible.PublishedAtUtc.Kind);
+            Assert.Equal(DateTimeKind.Utc, visible.UpdatedAtUtc.Kind);
+            Assert.EndsWith("Z\"", System.Text.Json.JsonSerializer.Serialize(visible.UpdatedAtUtc));
+            Assert.Equal(dueAt.Ticks, visible.PublishedAtUtc.Ticks);
+            Assert.Equal(dueAt.Ticks, visible.UpdatedAtUtc.Ticks);
+            Assert.Equal(DateTimeKind.Utc, Assert.Single((await repository.Published(1, 20, default)).Items).UpdatedAtUtc.Kind);
             Assert.Equal(product.Id, Assert.Single(visible.RelatedProductIds));
             Assert.Empty(await repository.DueScheduledIds(dueAt.AddMinutes(1), 50, default));
 

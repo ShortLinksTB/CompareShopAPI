@@ -81,7 +81,7 @@ public sealed class EfCatalogQueries(CompareShopDbContext db, TimeProvider clock
     {
         if (!await ActiveProducts(countryId).AnyAsync(p => p.Id == productId, ct)) return null;
         var rows = await VisibleOffers(countryId).Where(o => o.ProductId == productId).OrderBy(o => o.PriceVnd).ThenBy(o => o.PartnerShopId).ThenBy(o => o.Id).Select(o => new { o.Id, o.PriceVnd, o.Url, o.UpdatedAtUtc, o.PartnerShopId, o.PartnerShop.Slug, o.PartnerShop.Name, o.OriginalPriceVnd, o.ImageUrl, o.StockStatus, o.SpecificationsJson }).ToListAsync(ct);
-        return rows.Select(o => new OfferDto(o.Id, o.PriceVnd, o.Url, o.UpdatedAtUtc, o.PartnerShopId, o.Slug, o.Name, o.OriginalPriceVnd, o.ImageUrl, o.StockStatus, ParseSpecs(o.SpecificationsJson))).ToList();
+        return rows.Select(o => new OfferDto(o.Id, o.PriceVnd, o.Url, DateTime.SpecifyKind(o.UpdatedAtUtc, DateTimeKind.Utc), o.PartnerShopId, o.Slug, o.Name, o.OriginalPriceVnd, o.ImageUrl, o.StockStatus, ParseSpecs(o.SpecificationsJson))).ToList();
     }
     public async Task<ShopDto?> Shop(int countryId, string slug, CancellationToken ct) => await db.PartnerShops.AsNoTracking().Where(s => s.IsActive && s.CountryId == countryId && s.Slug == slug).Select(s => new ShopDto(s.Id, s.Slug, s.Name, s.WebsiteUrl)).FirstOrDefaultAsync(ct);
     public async Task<IReadOnlyList<HomePartnerDto>> HomePartners(int countryId, CancellationToken ct) => await db.PartnerShops.AsNoTracking()

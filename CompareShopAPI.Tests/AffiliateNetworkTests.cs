@@ -139,6 +139,19 @@ public sealed class AffiliateNetworkServiceTests
     }
 
     [Fact]
+    public void Rate_limiter_expires_idle_subject_partitions_and_bounds_partition_count()
+    {
+        var clock = new AdjustableTimeProvider(DateTimeOffset.Parse("2026-12-01T00:00:00Z"));
+        var limiter = new AffiliateNetworkRateLimiter(clock, permitLimit: 1, windowSeconds: 60, maxSubjects: 1);
+
+        Assert.True(limiter.TryAcquire("one-time-subject"));
+        Assert.False(limiter.TryAcquire("another-subject"));
+        clock.Advance(TimeSpan.FromSeconds(61));
+        Assert.True(limiter.TryAcquire("another-subject"));
+        Assert.False(limiter.TryAcquire("another-subject"));
+    }
+
+    [Fact]
     public async Task Registered_second_adapter_is_listed_integrated_and_can_create_links_without_controller_changes()
     {
         var repository = new MemoryRepository();
@@ -162,7 +175,14 @@ public sealed class AffiliateNetworkServiceTests
 
     private static AffiliateNetworkService Create(MemoryRepository repository, StubAdapterForService adapter, bool allow, int limit = 10) =>
         new(repository, new AffiliateNetworkAdapterRegistry([adapter]), new PermissionReader(allow), TimeProvider.System,
-            NullLogger<AffiliateNetworkService>.Instance, limit, 60);
+            NullLogger<AffiliateNetworkService>.Instance, new AffiliateNetworkRateLimiter(TimeProvider.System, limit, 60));
+
+    private sealed class AdjustableTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        private DateTimeOffset current = now;
+        public override DateTimeOffset GetUtcNow() => current;
+        public void Advance(TimeSpan amount) => current += amount;
+    }
 
     private sealed class PermissionReader(bool allow) : IAdminPermissionReader
     { public Task<bool> HasPermission(string subject, string permission, CancellationToken ct) => Task.FromResult(allow); }

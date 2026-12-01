@@ -101,7 +101,7 @@ BEGIN
     IF OBJECT_ID(N'dbo.AdminRolePermissions', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.AdminRoles', N'U') IS NOT NULL
         INSERT dbo.AdminRolePermissions(RoleId, PermissionId)
         SELECT r.Id, p.Id FROM dbo.AdminRoles r CROSS JOIN dbo.AdminPermissions p
-        WHERE r.Id IN (1, 2) AND p.[Key] = N'affiliate_networks.manage'
+        WHERE r.Name = N'Super Admin' AND p.[Key] = N'affiliate_networks.manage'
           AND NOT EXISTS (SELECT 1 FROM dbo.AdminRolePermissions rp WHERE rp.RoleId = r.Id AND rp.PermissionId = p.Id);
 END;");
     }

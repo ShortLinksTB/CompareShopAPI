@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 
 namespace CompareShopAPI.Application.Admin;
@@ -7,6 +6,39 @@ public sealed class AffiliateNetworkException(string code, int statusCode) : Exc
 {
     public string Code { get; } = code;
     public int StatusCode { get; } = statusCode;
+}
+
+public sealed class AffiliateNetworkRateLimiter(TimeProvider clock, int permitLimit = 10, int windowSeconds = 60, int maxSubjects = 10_000)
+{
+    private readonly object gate = new();
+    private readonly Dictionary<string, Queue<DateTime>> requests = new(StringComparer.Ordinal);
+    private DateTime nextCleanupUtc;
+
+    public bool TryAcquire(string subject)
+    {
+        var now = clock.GetUtcNow().UtcDateTime;
+        lock (gate)
+        {
+            var cutoff = now.AddSeconds(-Math.Max(1, windowSeconds));
+            if (now >= nextCleanupUtc || requests.Count >= maxSubjects)
+            {
+                foreach (var key in requests.Where(pair => !pair.Value.TryPeek(out var first) || first <= cutoff).Select(pair => pair.Key).ToArray())
+                    requests.Remove(key);
+                nextCleanupUtc = now.AddSeconds(Math.Clamp(windowSeconds, 1, 30));
+            }
+
+            if (!requests.TryGetValue(subject, out var queue))
+            {
+                if (requests.Count >= maxSubjects) return false;
+                queue = new Queue<DateTime>();
+                requests.Add(subject, queue);
+            }
+            while (queue.TryPeek(out var first) && first <= cutoff) queue.Dequeue();
+            if (queue.Count >= Math.Max(1, permitLimit)) return false;
+            queue.Enqueue(now);
+            return true;
+        }
+    }
 }
 
 public sealed class AffiliateNetworkAdapterRegistry(IEnumerable<IAffiliateNetworkAdapter> adapters) : IAffiliateNetworkAdapterRegistry
@@ -20,10 +52,8 @@ public sealed class AffiliateNetworkAdapterRegistry(IEnumerable<IAffiliateNetwor
 
 public sealed class AffiliateNetworkService(IAffiliateNetworkRepository repository, IAffiliateNetworkAdapterRegistry registry,
     IAdminPermissionReader permissions, TimeProvider clock, ILogger<AffiliateNetworkService> logger,
-    int permitLimit = 10, int windowSeconds = 60)
+    AffiliateNetworkRateLimiter rateLimiter)
 {
-    private static readonly ConcurrentDictionary<string, Queue<DateTime>> Requests = new(StringComparer.Ordinal);
-    private static readonly object RateGate = new();
     private static readonly HashSet<string> Approvals = new(StringComparer.OrdinalIgnoreCase) { "unregistered", "pending", "successful" };
 
     public async Task<IReadOnlyList<AffiliateNetworkListItem>> List(string? subject, CancellationToken ct)
@@ -50,7 +80,7 @@ public sealed class AffiliateNetworkService(IAffiliateNetworkRepository reposito
     {
         var actor = await Authorize(subject, ct);
         ValidateRequest(request);
-        EnforceRateLimit(actor);
+        if (!rateLimiter.TryAcquire(actor)) throw new AffiliateNetworkException("affiliate_network.rate_limited", 429);
         var network = await RequireNetwork(code, ct);
         var adapter = RequireAdapter(code);
         if (!adapter.Capabilities.HasFlag(AffiliateNetworkCapabilities.CreateLink)) throw new AffiliateNetworkException("affiliate_network.capability_unavailable", 400);
@@ -112,16 +142,5 @@ public sealed class AffiliateNetworkService(IAffiliateNetworkRepository reposito
         if (request.ShortDomain is not null) throw new AffiliateNetworkException("affiliate_network.short_domain_disabled", 400);
         if (new[] { request.UtmSource, request.UtmMedium, request.UtmCampaign, request.UtmContent, request.Sub1, request.Sub2, request.Sub3, request.Sub4 }.Any(x => x?.Length > 500))
             throw new ArgumentException("UTM and sub values must be at most 500 characters.");
-    }
-    private void EnforceRateLimit(string actor)
-    {
-        var now = clock.GetUtcNow().UtcDateTime;
-        lock (RateGate)
-        {
-            var queue = Requests.GetOrAdd(actor, _ => new Queue<DateTime>());
-            while (queue.TryPeek(out var first) && first <= now.AddSeconds(-windowSeconds)) queue.Dequeue();
-            if (queue.Count >= Math.Max(1, permitLimit)) throw new AffiliateNetworkException("affiliate_network.rate_limited", 429);
-            queue.Enqueue(now);
-        }
     }
 }

@@ -93,6 +93,11 @@ public sealed class AffiliateNetworkPersistenceTests(SqlServerTestFixture fixtur
             Assert.Equal(3, codes.Distinct(StringComparer.OrdinalIgnoreCase).Count());
             var historyTable = await db.Database.SqlQueryRaw<int>("SELECT CASE WHEN OBJECT_ID(N'dbo.AffiliateNetworkLinks', N'U') IS NULL THEN 0 ELSE 1 END AS [Value]").SingleAsync();
             Assert.Equal(1, historyTable);
+            var adminRole = await db.AdminRoles.SingleAsync(role => role.Name == "Super Admin");
+            var operatorRole = await db.AdminRoles.SingleAsync(role => role.Name == "Operator");
+            var permission = await db.AdminPermissions.SingleAsync(item => item.Key == AdminPermissions.AffiliateNetworksManage);
+            Assert.True(await db.AdminRolePermissions.AnyAsync(item => item.RoleId == adminRole.Id && item.PermissionId == permission.Id));
+            Assert.False(await db.AdminRolePermissions.AnyAsync(item => item.RoleId == operatorRole.Id && item.PermissionId == permission.Id));
         }
         finally
         {

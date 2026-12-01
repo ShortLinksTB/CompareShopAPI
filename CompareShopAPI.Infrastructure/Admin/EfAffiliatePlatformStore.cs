@@ -25,7 +25,13 @@ public sealed class EfAffiliatePlatformStore(CompareShopDbContext db) : IAffilia
         if (id.HasValue && item is null) throw new KeyNotFoundException();
         item ??= new AffiliatePlatform(input.Name, input.NormalizedName, input.HomeUrl, input.Notes, nowUtc);
         if (id.HasValue) item.Update(input.Name, input.NormalizedName, input.HomeUrl, input.Notes, nowUtc);
-        else db.AffiliatePlatforms.Add(item);
+        else
+        {
+            var baseCode = item.Code;
+            var suffix = 2;
+            while (await db.AffiliatePlatforms.AnyAsync(x => x.Code == item.Code, ct)) item.SetCode($"{baseCode[..Math.Min(baseCode.Length, 95)]}-{suffix++}");
+            db.AffiliatePlatforms.Add(item);
+        }
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateException ex) when (IsUniqueNameViolation(ex)) { throw new AffiliatePlatformDuplicateException(); }
         return ToRecord(item);

@@ -96,6 +96,19 @@ builder.Services.AddScoped<AdminService>(services => new AdminService(
 builder.Services.AddScoped<CategoryImportService>();
 builder.Services.AddScoped<IAffiliatePlatformStore, EfAffiliatePlatformStore>();
 builder.Services.AddScoped<AffiliatePlatformService>();
+builder.Services.AddScoped<IAffiliateNetworkRepository, EfAffiliateNetworkRepository>();
+builder.Services.AddSingleton<IAffiliateCredentialProvider, ConfigurationAffiliateCredentialProvider>();
+builder.Services.AddHttpClient<AccessTradeAdapter>(client => { client.BaseAddress = new Uri("https://api.accesstrade.vn"); client.Timeout = TimeSpan.FromSeconds(15); });
+builder.Services.AddScoped<IAffiliateNetworkAdapter>(services => services.GetRequiredService<AccessTradeAdapter>());
+builder.Services.AddScoped<IAffiliateNetworkAdapterRegistry, AffiliateNetworkAdapterRegistry>();
+builder.Services.AddSingleton(services => new AffiliateNetworkRateLimiter(
+    services.GetRequiredService<TimeProvider>(),
+    builder.Configuration.GetValue<int?>("AffiliateNetworks:CreateLinkRateLimit:PermitLimit") ?? 10,
+    builder.Configuration.GetValue<int?>("AffiliateNetworks:CreateLinkRateLimit:WindowSeconds") ?? 60));
+builder.Services.AddScoped<AffiliateNetworkService>(services => new AffiliateNetworkService(
+    services.GetRequiredService<IAffiliateNetworkRepository>(), services.GetRequiredService<IAffiliateNetworkAdapterRegistry>(),
+    services.GetRequiredService<IAdminPermissionReader>(), services.GetRequiredService<TimeProvider>(),
+    services.GetRequiredService<ILogger<AffiliateNetworkService>>(), services.GetRequiredService<AffiliateNetworkRateLimiter>()));
 builder.Services.AddScoped<IFileRepository, EfFileRepository>();
 builder.Services.AddScoped<IFileObjectStorage, MinioFileObjectStorage>();
 builder.Services.AddSingleton<IImageDerivativeProcessor, SkiaImageDerivativeProcessor>();

@@ -10,6 +10,7 @@ public static class AdminEndpoints
     {
         admin.MapGet("/health", () => Results.Ok(new { status = "ok" }));
         admin.MapCountryAdminEndpoints();
+        admin.MapAffiliateNetworkEndpoints();
         admin.MapGet("/me/permissions", (HttpContext c, AdminService s, CancellationToken ct) => Run(() => s.MyPermissions(Subject(c), ct)));
         admin.MapPost("/bootstrap/first-admin", (HttpContext c, AdminService s, CancellationToken ct) => Run(async () =>
         {

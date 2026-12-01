@@ -196,6 +196,11 @@ namespace CompareShopAPI.Infrastructure.Persistence.Migrations
                     b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("int");
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
                     b.Property<DateTime>("CreatedAtUtc").HasColumnType("datetime2");
+                    b.Property<string>("Code").IsRequired().HasMaxLength(100).HasColumnType("nvarchar(100)");
+                    b.Property<string>("AdapterKey").HasMaxLength(100).HasColumnType("nvarchar(100)");
+                    b.Property<bool>("IsEnabled").ValueGeneratedOnAdd().HasColumnType("bit").HasDefaultValue(true);
+                    b.Property<string>("CredentialKey").HasMaxLength(200).HasColumnType("nvarchar(200)");
+                    b.Property<DateTime?>("LastSyncedAtUtc").HasColumnType("datetime2");
                     b.Property<string>("HomeUrl").HasMaxLength(2048).HasColumnType("nvarchar(2048)");
                     b.Property<string>("Name").IsRequired().HasMaxLength(200).HasColumnType("nvarchar(200)");
                     b.Property<string>("NormalizedName").IsRequired().HasMaxLength(450).HasColumnType("nvarchar(450)").UseCollation("Latin1_General_100_BIN2");
@@ -203,7 +208,37 @@ namespace CompareShopAPI.Infrastructure.Persistence.Migrations
                     b.Property<DateTime>("UpdatedAtUtc").HasColumnType("datetime2");
                     b.HasKey("Id");
                     b.HasIndex("NormalizedName").IsUnique();
+                    b.HasIndex("Code").IsUnique();
                     b.ToTable("AffiliatePlatforms");
+                });
+
+            modelBuilder.Entity("CompareShopAPI.Domain.Admin.AffiliateNetworkLink", b =>
+                {
+                    b.Property<long>("Id").ValueGeneratedOnAdd().HasColumnType("bigint");
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+                    b.Property<int>("NetworkId").HasColumnType("int");
+                    b.Property<string>("CampaignExternalId").IsRequired().HasMaxLength(200).HasColumnType("nvarchar(200)");
+                    b.Property<string>("CampaignName").HasMaxLength(500).HasColumnType("nvarchar(500)");
+                    b.Property<string>("OriginalUrl").IsRequired().HasMaxLength(2048).HasColumnType("nvarchar(2048)");
+                    b.Property<string>("AffiliateUrl").HasMaxLength(2048).HasColumnType("nvarchar(2048)");
+                    b.Property<string>("ShortUrl").HasMaxLength(2048).HasColumnType("nvarchar(2048)");
+                    b.Property<string>("UtmSource").HasColumnType("nvarchar(max)");
+                    b.Property<string>("UtmMedium").HasColumnType("nvarchar(max)");
+                    b.Property<string>("UtmCampaign").HasColumnType("nvarchar(max)");
+                    b.Property<string>("UtmContent").HasColumnType("nvarchar(max)");
+                    b.Property<string>("Sub1").HasColumnType("nvarchar(max)");
+                    b.Property<string>("Sub2").HasColumnType("nvarchar(max)");
+                    b.Property<string>("Sub3").HasColumnType("nvarchar(max)");
+                    b.Property<string>("Sub4").HasColumnType("nvarchar(max)");
+                    b.Property<string>("PostCode").HasColumnType("nvarchar(max)");
+                    b.Property<string>("Status").IsRequired().HasMaxLength(20).HasColumnType("nvarchar(20)");
+                    b.Property<string>("ErrorCode").HasMaxLength(100).HasColumnType("nvarchar(100)");
+                    b.Property<string>("CreatedBy").IsRequired().HasMaxLength(200).HasColumnType("nvarchar(200)");
+                    b.Property<DateTime>("CreatedAtUtc").HasColumnType("datetime2");
+                    b.HasKey("Id");
+                    b.HasIndex("NetworkId", "CreatedAtUtc");
+                    b.HasIndex("NetworkId", "CampaignExternalId", "CreatedAtUtc");
+                    b.ToTable("AffiliateNetworkLinks");
                 });
 
             modelBuilder.Entity("CompareShopAPI.Domain.Admin.BannedItem", b =>
@@ -543,6 +578,16 @@ namespace CompareShopAPI.Infrastructure.Persistence.Migrations
                     b.HasKey("ArticleId", "DateUtc");
 
                     b.ToTable("ArticleViewDaily");
+                });
+
+            modelBuilder.Entity("CompareShopAPI.Domain.Admin.AffiliateNetworkLink", b =>
+                {
+                    b.HasOne("CompareShopAPI.Domain.Admin.AffiliatePlatform", "Network")
+                        .WithMany()
+                        .HasForeignKey("NetworkId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                    b.Navigation("Network");
                 });
 
             modelBuilder.Entity("CompareShopAPI.Domain.Catalog.AffiliateClick", b =>
@@ -1541,6 +1586,35 @@ namespace CompareShopAPI.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("CompareShopAPI.Domain.Admin.AffiliateNetworkLink", b =>
+                {
+                    b.Property<long>("Id").ValueGeneratedOnAdd().HasColumnType("bigint");
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+                    b.Property<int>("NetworkId").HasColumnType("int");
+                    b.Property<string>("CampaignExternalId").IsRequired().HasMaxLength(200).HasColumnType("nvarchar(200)");
+                    b.Property<string>("CampaignName").HasMaxLength(500).HasColumnType("nvarchar(500)");
+                    b.Property<string>("OriginalUrl").IsRequired().HasMaxLength(2048).HasColumnType("nvarchar(2048)");
+                    b.Property<string>("AffiliateUrl").HasMaxLength(2048).HasColumnType("nvarchar(2048)");
+                    b.Property<string>("ShortUrl").HasMaxLength(2048).HasColumnType("nvarchar(2048)");
+                    b.Property<string>("UtmSource").HasColumnType("nvarchar(max)");
+                    b.Property<string>("UtmMedium").HasColumnType("nvarchar(max)");
+                    b.Property<string>("UtmCampaign").HasColumnType("nvarchar(max)");
+                    b.Property<string>("UtmContent").HasColumnType("nvarchar(max)");
+                    b.Property<string>("Sub1").HasColumnType("nvarchar(max)");
+                    b.Property<string>("Sub2").HasColumnType("nvarchar(max)");
+                    b.Property<string>("Sub3").HasColumnType("nvarchar(max)");
+                    b.Property<string>("Sub4").HasColumnType("nvarchar(max)");
+                    b.Property<string>("PostCode").HasColumnType("nvarchar(max)");
+                    b.Property<string>("Status").IsRequired().HasMaxLength(20).HasColumnType("nvarchar(20)");
+                    b.Property<string>("ErrorCode").HasMaxLength(100).HasColumnType("nvarchar(100)");
+                    b.Property<string>("CreatedBy").IsRequired().HasMaxLength(200).HasColumnType("nvarchar(200)");
+                    b.Property<DateTime>("CreatedAtUtc").HasColumnType("datetime2");
+                    b.HasKey("Id");
+                    b.HasIndex("NetworkId", "CreatedAtUtc");
+                    b.HasIndex("NetworkId", "CampaignExternalId", "CreatedAtUtc");
+                    b.ToTable("AffiliateNetworkLinks");
+                });
+
             modelBuilder.Entity("CompareShopAPI.Domain.Admin.BannedItem", b =>
                 {
                     b.HasOne("CompareShopAPI.Domain.Catalog.Country", "Country")
@@ -1636,6 +1710,16 @@ namespace CompareShopAPI.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ArticleId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("CompareShopAPI.Domain.Admin.AffiliateNetworkLink", b =>
+                {
+                    b.HasOne("CompareShopAPI.Domain.Admin.AffiliatePlatform", "Network")
+                        .WithMany()
+                        .HasForeignKey("NetworkId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                    b.Navigation("Network");
                 });
 
             modelBuilder.Entity("CompareShopAPI.Domain.Catalog.AffiliateClick", b =>

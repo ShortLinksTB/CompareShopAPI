@@ -73,7 +73,8 @@ public sealed class AffiliatePlatformPersistenceTests(SqlServerTestFixture fixtu
                 Assert.Equal(1, preview!.CreateCount);
                 Assert.Equal(1, preview.Errors.Single().Index);
                 var afterPreview = await client.GetFromJsonAsync<List<AffiliatePlatformRecord>>("/admin/affiliate-platforms") ?? [];
-                Assert.Single(afterPreview);
+                Assert.Equal(2, afterPreview.Count); // AccessTrade is seeded by the affiliate-network migration.
+                Assert.DoesNotContain(afterPreview, x => x.Name == "Imported endpoint platform");
                 using var commitResponse = await client.PostAsJsonAsync("/admin/affiliate-platforms/import/commit", importRows);
                 Assert.Equal(HttpStatusCode.OK, commitResponse.StatusCode);
                 var importResult = await commitResponse.Content.ReadFromJsonAsync<AffiliatePlatformImportResult>();
@@ -106,7 +107,7 @@ public sealed class AffiliatePlatformPersistenceTests(SqlServerTestFixture fixtu
                 Assert.Equal(1, preview.CreateCount);
                 Assert.Equal(1, preview.UpdateCount);
                 Assert.Equal(2, preview.Errors.Single().Index);
-                Assert.Single(await db.AffiliatePlatforms.ToListAsync());
+                Assert.Equal(2, await db.AffiliatePlatforms.CountAsync());
 
                 var committed = await service.Commit("admin", [
                     new("PARTNER  ONE", "https://updated.example", null),
@@ -130,7 +131,7 @@ public sealed class AffiliatePlatformPersistenceTests(SqlServerTestFixture fixtu
             await using (var reloaded = new CompareShopDbContext(options))
             {
                 var rows = await new EfAffiliatePlatformStore(reloaded).List(default);
-                Assert.Equal(2, rows.Count);
+                Assert.Equal(3, rows.Count);
                 Assert.Contains(rows, x => x.Id == saved.Id && x.Name == "PARTNER  ONE" && x.HomeUrl == "https://updated.example" && x.Notes is null);
                 Assert.Contains(rows, x => x.Name == "New partner" && x.Notes == "added");
 
@@ -142,7 +143,7 @@ public sealed class AffiliatePlatformPersistenceTests(SqlServerTestFixture fixtu
             }
 
             await using var verified = new CompareShopDbContext(options);
-            Assert.Single(await verified.AffiliatePlatforms.ToListAsync());
+            Assert.Equal(2, await verified.AffiliatePlatforms.CountAsync());
             Assert.True(await verified.AffiliatePlatforms.AnyAsync(x => x.Name == "New partner"));
         }
         finally

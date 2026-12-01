@@ -1,6 +1,9 @@
 using System.Diagnostics;
+using CompareShopAPI.Api.Catalog;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using CompareShopAPI.Domain.Admin;
+using CompareShopAPI.Domain.UserCommerce;
 using CompareShopAPI.Infrastructure.Persistence;
 using Xunit;
 
@@ -39,6 +42,53 @@ public sealed class MigrateOnlyTests(SqlServerTestFixture sqlServer)
         var result = await RunMigrationProcess("Server=127.0.0.1,1;Database=Missing;User Id=sa;Password=invalid;Connect Timeout=1;ConnectRetryCount=0;Encrypt=False");
         Assert.NotEqual(0, result.ExitCode);
         Assert.Contains("One-off database migration failed", result.Output);
+    }
+
+    [Fact]
+    public async Task MigrateOnly_WhenDatabaseIsPastLegacyStage_DoesNotDowngradeBeforeApplyingPendingMigrations()
+    {
+        var connection = new SqlConnectionStringBuilder(sqlServer.ConnectionString)
+        {
+            InitialCatalog = $"MigrateOnlyPastStage_{Guid.NewGuid():N}"
+        }.ConnectionString;
+        var options = new DbContextOptionsBuilder<CompareShopDbContext>().UseSqlServer(connection).Options;
+        try
+        {
+            await using (var db = new CompareShopDbContext(options))
+            {
+                await db.Database.MigrateAsync("20261118170350_AddCountryAndNullableCatalogCountryIds");
+                await CountrySeed.SeedInitialAsync(db, typeof(CatalogSeedCommand).Assembly);
+                await db.Database.MigrateAsync("20261118171102_AddAffiliatePlatforms");
+                await db.Database.ExecuteSqlRawAsync("INSERT dbo.AffiliatePlatforms(Name, NormalizedName, CreatedAtUtc, UpdatedAtUtc) VALUES (N'Preserved platform', N'PRESERVED PLATFORM', SYSUTCDATETIME(), SYSUTCDATETIME())");
+                db.AdminPermissions.Add(new AdminPermission { Key = "affiliate_platforms.migration_sentinel" });
+                await db.SaveChangesAsync();
+                var roleId = await db.AdminRoles.Where(role => role.Name == "Super Admin").Select(role => role.Id).SingleAsync();
+                var permissionId = await db.AdminPermissions.Where(permission => permission.Key == "affiliate_platforms.migration_sentinel").Select(permission => permission.Id).SingleAsync();
+                db.AdminRolePermissions.Add(new AdminRolePermission { RoleId = roleId, PermissionId = permissionId });
+                await db.SaveChangesAsync();
+                Assert.Contains("20261118171102_AddAffiliatePlatforms", await db.Database.GetAppliedMigrationsAsync());
+                Assert.NotEmpty(await db.Database.GetPendingMigrationsAsync());
+            }
+
+            var result = await RunMigrationProcess(connection);
+            Assert.Equal(0, result.ExitCode);
+            Assert.Contains("Database migration completed successfully", result.Output);
+
+            await using var verify = new CompareShopDbContext(options);
+            var appliedAfter = (await verify.Database.GetAppliedMigrationsAsync()).ToArray();
+            Assert.Contains("20261118171102_AddAffiliatePlatforms", appliedAfter);
+            Assert.Equal(verify.Database.GetMigrations().Last(), appliedAfter.Last());
+            Assert.Equal("PRESERVED PLATFORM", await verify.AffiliatePlatforms.Where(platform => platform.Name == "Preserved platform").Select(platform => platform.NormalizedName).SingleAsync());
+            var sentinelPermission = await verify.AdminPermissions.SingleAsync(permission => permission.Key == "affiliate_platforms.migration_sentinel");
+            var roleIdAfter = await verify.AdminRoles.Where(role => role.Name == "Super Admin").Select(role => role.Id).SingleAsync();
+            Assert.True(await verify.AdminRolePermissions.AnyAsync(link => link.RoleId == roleIdAfter && link.PermissionId == sentinelPermission.Id));
+            Assert.Empty(await verify.Database.GetPendingMigrationsAsync());
+        }
+        finally
+        {
+            await using var cleanup = new CompareShopDbContext(options);
+            if (await cleanup.Database.CanConnectAsync()) await cleanup.Database.EnsureDeletedAsync();
+        }
     }
 
     private static async Task<(int ExitCode, string Output)> RunMigrationProcess(string connectionString)

@@ -62,16 +62,29 @@ public static class DatabaseStartup
 
     private static async Task ApplyStagedMigrationsAsync(CompareShopDbContext db)
     {
-        var applied = await db.Database.GetAppliedMigrationsAsync();
-        if (!applied.Contains(CountrySchemaStage, StringComparer.Ordinal))
+        var applied = (await db.Database.GetAppliedMigrationsAsync()).ToArray();
+        if (!applied.Contains(CountrySchemaStage, StringComparer.Ordinal) && !HasAppliedMigrationAfter(applied, CountrySchemaStage))
         {
             var pending = await db.Database.GetPendingMigrationsAsync();
             if (!pending.Contains(CountrySchemaStage, StringComparer.Ordinal))
                 throw new InvalidOperationException($"Required staged migration '{CountrySchemaStage}' is not available.");
             await db.Database.MigrateAsync(CountrySchemaStage);
         }
+
         await CountrySeed.SeedInitialAsync(db, typeof(CatalogSeedCommand).Assembly);
-        await db.Database.MigrateAsync(LegacyCountrySeedStage);
+
+        applied = (await db.Database.GetAppliedMigrationsAsync()).ToArray();
+        if (!applied.Contains(LegacyCountrySeedStage, StringComparer.Ordinal) && !HasAppliedMigrationAfter(applied, LegacyCountrySeedStage))
+        {
+            var pending = await db.Database.GetPendingMigrationsAsync();
+            if (!pending.Contains(LegacyCountrySeedStage, StringComparer.Ordinal))
+                throw new InvalidOperationException($"Required staged migration '{LegacyCountrySeedStage}' is not available.");
+            await db.Database.MigrateAsync(LegacyCountrySeedStage);
+        }
+
         await db.Database.MigrateAsync();
     }
+
+    private static bool HasAppliedMigrationAfter(IEnumerable<string> applied, string migration) =>
+        applied.Any(id => StringComparer.Ordinal.Compare(id, migration) > 0);
 }

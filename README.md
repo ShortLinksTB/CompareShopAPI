@@ -2,6 +2,12 @@
 
 CompareShopAPI is a .NET 10 Clean Architecture service. Domain has no framework dependencies; Application references Domain; Infrastructure implements application ports; the API composes Application and Infrastructure. The separate Worker executable references Application and Infrastructure and owns browser automation dependencies.
 
+## Public complaints
+
+`POST /api/v1/public/complaints` accepts anonymous JSON `{ "fullName", "email", "relatedUrl", "content", "consent": true, "consentPolicyVersion", "website": "" }`. Name is 1–200 characters, email 1–254, URL is optional and must use HTTP(S), content is 1–10000 characters, and request body is limited to 16 KiB. A valid request returns `202` with an opaque `referenceId`; a filled honeypot returns the same response without persistence. Invalid input returns `400`, oversized bodies `413`, rate limits `429` with `Retry-After`, and unavailable client protection `503`. Set `AffiliateTracking__IpHashKey` and the trusted proxy addresses under `RateLimiting__AffiliateRedirect__TrustedProxies__0` etc. Complaint throttling defaults to `RateLimiting__Complaints__PermitLimit=30` per `WindowSeconds=60`; Redis is preferred, with the existing bounded per-process fallback when Redis is unavailable.
+
+Admins need the `complaints.manage` permission in addition to the Admin role. `GET /admin/complaints?page=1&pageSize=50&status=New` returns a newest-first page without complaint text; `GET /admin/complaints/{guid}` returns the full complaint. No automatic retention or purge is enabled until the owner decides the policy in GOOD-116. No email sender exists in this service; authorized admins review submissions through these endpoints.
+
 ## Run and test
 
 ```sh

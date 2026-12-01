@@ -30,6 +30,9 @@ using CompareShopAPI.Infrastructure.Files;
 using CompareShopAPI.Api.HomeShowcase;
 using CompareShopAPI.Application.HomeShowcase;
 using CompareShopAPI.Infrastructure.HomeShowcase;
+using CompareShopAPI.Api.Complaints;
+using CompareShopAPI.Application.Complaints;
+using CompareShopAPI.Infrastructure.Complaints;
 
 var seedCatalogRequested = CatalogSeedCommand.IsRequested(args);
 var matchingFixtureRequested = MatchingFixtureCommand.IsRequested(args);
@@ -42,6 +45,13 @@ builder.Services.AddMemoryCache();
 builder.Services.AddScoped<IHomeShowcaseStore, EfHomeShowcaseStore>();
 builder.Services.AddScoped<IHomeShowcaseAudit, EfHomeShowcaseAudit>();
 builder.Services.AddScoped<HomeShowcaseService>();
+builder.Services.AddScoped<IComplaintRepository, EfComplaintRepository>();
+builder.Services.AddScoped<ComplaintService>();
+builder.Services.AddOptions<ComplaintRateLimitOptions>()
+    .Bind(builder.Configuration.GetSection("RateLimiting:Complaints"))
+    .Validate(options => options.IsValid, "Complaint rate limit settings must be positive.")
+    .ValidateOnStart();
+builder.Services.AddSingleton<IComplaintRateLimiter, ComplaintRateLimiter>();
 builder.Services.AddScoped<ICatalogQueries, EfCatalogQueries>();
 builder.Services.AddScoped<EfCountryData>();
 builder.Services.AddScoped<ICountryCatalog>(services => services.GetRequiredService<EfCountryData>());
@@ -188,9 +198,11 @@ app.UseAuthorization();
 app.MapHealthChecks("/health", new HealthCheckOptions { Predicate = _ => false }).AllowAnonymous();
 app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") }).AllowAnonymous();
 app.MapGroup("/admin").RequireAuthorization("Admin").MapAdminEndpoints();
+app.MapGroup("/admin").RequireAuthorization("Admin").MapAdminComplaintEndpoints();
 app.MapGroup("/admin").RequireAuthorization("Admin").MapHomeShowcaseEndpoints();
 app.MapGroup("/api/v1").MapCatalogEndpoints();
 app.MapGroup("/api/v1").MapPublicHomeShowcaseEndpoints();
+app.MapGroup("/api/v1/public").MapPublicComplaintEndpoints();
 app.MapGroup("/api/v1").MapUserCommerceEndpoints();
 app.MapGroup("/api/v1").MapArticleBlogEndpoints();
 app.MapGroup("/admin").RequireAuthorization("Admin").MapAdminArticleBlogEndpoints();

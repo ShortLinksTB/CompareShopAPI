@@ -6,6 +6,7 @@ using CompareShopAPI.Domain.Articles;
 using CompareShopAPI.Domain.Ingestion;
 using CompareShopAPI.Domain.Files;
 using CompareShopAPI.Domain.HomeShowcase;
+using CompareShopAPI.Domain.Complaints;
 namespace CompareShopAPI.Infrastructure.Persistence;
 public sealed class CompareShopDbContext(DbContextOptions<CompareShopDbContext> options) : DbContext(options)
 {
@@ -47,6 +48,7 @@ public sealed class CompareShopDbContext(DbContextOptions<CompareShopDbContext> 
     public DbSet<FileAsset> Files => Set<FileAsset>();
     public DbSet<HomeShowcaseSlot> HomeShowcaseSlots => Set<HomeShowcaseSlot>();
     public DbSet<HomeShowcasePreviewToken> HomeShowcasePreviewTokens => Set<HomeShowcasePreviewToken>();
+    public DbSet<ComplaintSubmission> ComplaintSubmissions => Set<ComplaintSubmission>();
     protected override void OnModelCreating(ModelBuilder model)
     {
         model.Entity<Category>().HasKey(x => x.Id);
@@ -104,6 +106,15 @@ public sealed class CompareShopDbContext(DbContextOptions<CompareShopDbContext> 
         model.Entity<HomeShowcasePreviewToken>().Property(x => x.ActorSubject).HasMaxLength(200).IsRequired();
         model.Entity<HomeShowcasePreviewToken>().HasIndex(x => x.TokenHash).IsUnique();
         model.Entity<HomeShowcasePreviewToken>().HasIndex(x => new { x.ActorSubject, x.CreatedAtUtc });
+        model.Entity<ComplaintSubmission>().HasKey(x => x.Id);
+        model.Entity<ComplaintSubmission>().Property(x => x.Status).HasConversion<string>().HasMaxLength(20).IsRequired();
+        model.Entity<ComplaintSubmission>().Property(x => x.FullName).HasMaxLength(200).IsRequired();
+        model.Entity<ComplaintSubmission>().Property(x => x.Email).HasMaxLength(254).IsRequired();
+        model.Entity<ComplaintSubmission>().Property(x => x.RelatedUrl).HasMaxLength(2048);
+        model.Entity<ComplaintSubmission>().Property(x => x.Content).HasMaxLength(10000).IsRequired();
+        model.Entity<ComplaintSubmission>().Property(x => x.ConsentPolicyVersion).HasMaxLength(100).IsRequired();
+        model.Entity<ComplaintSubmission>().Property(x => x.ClientIpDigest).HasMaxLength(64);
+        model.Entity<ComplaintSubmission>().HasIndex(x => new { x.Status, x.CreatedAtUtc, x.Id });
         model.Entity<Product>().HasKey(x => x.Id); model.Entity<Product>().HasIndex(x => x.Slug).IsUnique();
         model.Entity<Product>().HasIndex(x => new { x.IsActive, x.CategoryId }); model.Entity<Product>().Property(x => x.Slug).HasMaxLength(200);
         model.Entity<Product>().Property(x => x.Name).HasMaxLength(300); model.Entity<Product>().Property(x => x.Brand).HasMaxLength(200); model.Entity<Product>().Property(x => x.ImageUrl).HasMaxLength(2048);

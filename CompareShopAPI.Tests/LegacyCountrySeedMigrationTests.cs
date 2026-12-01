@@ -1,8 +1,12 @@
 using CompareShopAPI.Api.Catalog;
+using CompareShopAPI.Api.Health;
 using CompareShopAPI.Domain.Catalog;
 using CompareShopAPI.Infrastructure.Persistence;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace CompareShopAPI.Tests;
@@ -99,6 +103,38 @@ public sealed class LegacyCountrySeedMigrationTests(SqlServerTestFixture sqlServ
             : await db.Categories.Where(category => category.Slug == "electronics").Select(category => category.CountryId).SingleAsync());
     }
 
+    [Fact]
+    public async Task Startup_migrations_do_not_roll_back_a_database_that_has_passed_the_country_stages()
+    {
+        await using var db = await CreateDatabaseAsync();
+        await PrepareCountryStageAsync(db);
+        await db.Database.MigrateAsync("20261118171102_AddAffiliatePlatforms");
+
+        var permissionsBefore = await db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS [Value] FROM [AdminPermissions] WHERE [Key] LIKE N'affiliate_platforms.%'").SingleAsync();
+        Assert.Equal(4, permissionsBefore);
+
+        await using var app = CreateMigrationApp(db.Database.GetConnectionString()!);
+        await app.ApplyMigrationsOnlyAsync();
+
+        Assert.Contains("20261201080000_AddAffiliateNetworks", await db.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(1, await db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS [Value] FROM sys.tables WHERE name=N'AffiliatePlatforms'").SingleAsync());
+        Assert.Equal(permissionsBefore, await db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS [Value] FROM [AdminPermissions] WHERE [Key] LIKE N'affiliate_platforms.%'").SingleAsync());
+    }
+
+    [Fact]
+    public async Task Startup_migrations_keep_the_staged_seed_flow_for_a_database_before_country_stages()
+    {
+        await using var db = await CreateDatabaseAsync();
+        await using var app = CreateMigrationApp(db.Database.GetConnectionString()!, applyMigrations: true);
+
+        await app.ApplyMigrationsAsync();
+
+        Assert.False(app.Services.GetRequiredService<MigrationState>().Failed);
+        Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+        var vnId = await db.Countries.Where(country => country.Code == "VN").Select(country => country.Id).SingleAsync();
+        Assert.Equal(vnId, await db.PartnerShops.Where(shop => shop.Slug == "cellphones").Select(shop => shop.CountryId).SingleAsync());
+    }
+
     private async Task<CompareShopDbContext> CreateDatabaseAsync()
     {
         var connection = new SqlConnectionStringBuilder(sqlServer.ConnectionString)
@@ -107,6 +143,18 @@ public sealed class LegacyCountrySeedMigrationTests(SqlServerTestFixture sqlServ
         }.ConnectionString;
         var options = new DbContextOptionsBuilder<CompareShopDbContext>().UseSqlServer(connection).Options;
         return new CompareShopDbContext(options);
+    }
+
+    private static WebApplication CreateMigrationApp(string connectionString, bool applyMigrations = false)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Database:ApplyMigrations"] = applyMigrations.ToString()
+        });
+        builder.Services.AddDbContext<CompareShopDbContext>(options => options.UseSqlServer(connectionString));
+        builder.Services.AddSingleton<MigrationState>();
+        return builder.Build();
     }
 
     private static async Task PrepareCountryStageAsync(CompareShopDbContext db)

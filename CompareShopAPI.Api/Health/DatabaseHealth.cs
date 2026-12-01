@@ -62,16 +62,25 @@ public static class DatabaseStartup
 
     private static async Task ApplyStagedMigrationsAsync(CompareShopDbContext db)
     {
-        var applied = await db.Database.GetAppliedMigrationsAsync();
+        var applied = (await db.Database.GetAppliedMigrationsAsync()).ToHashSet(StringComparer.Ordinal);
         if (!applied.Contains(CountrySchemaStage, StringComparer.Ordinal))
         {
             var pending = await db.Database.GetPendingMigrationsAsync();
             if (!pending.Contains(CountrySchemaStage, StringComparer.Ordinal))
                 throw new InvalidOperationException($"Required staged migration '{CountrySchemaStage}' is not available.");
             await db.Database.MigrateAsync(CountrySchemaStage);
+            applied.Add(CountrySchemaStage);
         }
-        await CountrySeed.SeedInitialAsync(db, typeof(CatalogSeedCommand).Assembly);
-        await db.Database.MigrateAsync(LegacyCountrySeedStage);
+
+        if (!applied.Contains(LegacyCountrySeedStage))
+        {
+            var pending = await db.Database.GetPendingMigrationsAsync();
+            if (!pending.Contains(LegacyCountrySeedStage, StringComparer.Ordinal))
+                throw new InvalidOperationException($"Required staged migration '{LegacyCountrySeedStage}' is not available.");
+            await CountrySeed.SeedInitialAsync(db, typeof(CatalogSeedCommand).Assembly);
+            await db.Database.MigrateAsync(LegacyCountrySeedStage);
+        }
+
         await db.Database.MigrateAsync();
     }
 }

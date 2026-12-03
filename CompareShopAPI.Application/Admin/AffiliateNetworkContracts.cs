@@ -18,9 +18,11 @@ public sealed record AffiliateLinkFilter(DateTime? From, DateTime? To, string? C
 public sealed record ReportQuery(DateOnly From, DateOnly To);
 public sealed record NetworkReportDay(DateOnly Date, int Orders, decimal RevenuePending, decimal RevenueApproved, decimal RevenueRejected, string Currency = "VND");
 public sealed record AffiliateReportOverview(string NetworkCode, string Granularity, DateOnly From, DateOnly To, string Currency,
-    IReadOnlyList<string> Capabilities, IReadOnlyList<AffiliateReportPeriod> Series, AffiliateReportTotals Totals, AffiliateReportTotals PreviousPeriod);
+    IReadOnlyList<string> Capabilities, IReadOnlyList<AffiliateReportPeriod> Series, AffiliateReportTotals Totals, AffiliateReportPreviousPeriod PreviousPeriod);
 public sealed record AffiliateReportPeriod(string Period, int LinksCreated, int Orders, decimal Revenue);
 public sealed record AffiliateReportTotals(int LinksCreated, int Orders, decimal Revenue);
+public sealed record AffiliateReportPreviousPeriod(int LinksCreated, int Orders, decimal Revenue, bool HasData);
+public sealed record AffiliateReportData(IReadOnlyDictionary<DateOnly, (int Links, int Orders, decimal Revenue)> Daily, bool HasReportData);
 public sealed record AffiliateSyncJobResult(Guid SyncId, string NetworkCode, string Status);
 public sealed record AffiliateReportSyncWorkItem(Guid Id, int NetworkId, string NetworkCode, string? CredentialKey, string Status);
 
@@ -33,7 +35,7 @@ public interface IAffiliateReportRepository
 {
     Task<AffiliateReportNetwork?> FindReportNetwork(string code, CancellationToken ct);
     Task<int> CountSuccessfulLinks(int networkId, DateTime fromUtc, DateTime toUtc, CancellationToken ct);
-    Task<IReadOnlyDictionary<DateOnly, (int Links, int Orders, decimal Revenue)>> ReadOverview(int networkId, DateOnly from, DateOnly to, DateTime fromUtc, DateTime toUtc, CancellationToken ct);
+    Task<AffiliateReportData> ReadOverview(int networkId, DateOnly from, DateOnly to, DateTime fromUtc, DateTime toUtc, CancellationToken ct);
     Task<AffiliateSyncJobResult> EnqueueSync(string code, DateTime nowUtc, TimeSpan cooldown, CancellationToken ct);
     Task<IReadOnlyList<AffiliateReportSyncWorkItem>> EnqueueScheduled(IReadOnlySet<string> adapterCodes, DateTime nowUtc, CancellationToken ct);
     Task<AffiliateReportSyncWorkItem?> ClaimNext(DateTime nowUtc, CancellationToken ct);

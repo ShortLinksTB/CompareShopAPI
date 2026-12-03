@@ -28,15 +28,16 @@ public sealed class AffiliateReportService(IAffiliateReportRepository repository
 
         var currentData = await repository.ReadOverview(network.Id, from, to, utcFrom, utcTo, ct);
         var previousData = await repository.ReadOverview(network.Id, previousFrom, previousTo, previousUtcFrom, previousUtcTo, ct);
-        var series = BuildPeriods(from, to, granularity).Select(period => AggregatePeriod(period, granularity, currentData)).ToArray();
+        var series = BuildPeriods(from, to, granularity).Select(period => AggregatePeriod(period, granularity, currentData.Daily)).ToArray();
         var totals = Sum(series);
-        var previousPeriods = BuildPeriods(previousFrom, previousTo, granularity).Select(period => AggregatePeriod(period, granularity, previousData)).ToArray();
+        var previousPeriods = BuildPeriods(previousFrom, previousTo, granularity).Select(period => AggregatePeriod(period, granularity, previousData.Daily)).ToArray();
         var previousTotals = Sum(previousPeriods);
         var capabilities = new List<string>();
         if (adapter.Capabilities.HasFlag(AffiliateNetworkCapabilities.Reports)) capabilities.Add("reports");
         if (adapter.Capabilities.HasFlag(AffiliateNetworkCapabilities.CreateLink)) capabilities.Add("createLink");
         if (adapter.Capabilities.HasFlag(AffiliateNetworkCapabilities.ListCampaigns)) capabilities.Add("listCampaigns");
-        return new(code, granularity, from, to, "VND", capabilities, series, totals, previousTotals);
+        return new(code, granularity, from, to, "VND", capabilities, series, totals,
+            new(previousTotals.LinksCreated, previousTotals.Orders, previousTotals.Revenue, previousData.HasReportData));
     }
 
     public async Task<AffiliateSyncJobResult> Enqueue(string? subject, string code, CancellationToken ct)

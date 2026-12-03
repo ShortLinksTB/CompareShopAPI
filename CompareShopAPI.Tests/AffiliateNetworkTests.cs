@@ -299,6 +299,12 @@ public sealed class AffiliateReportServiceTests
         var yearly = await service.Overview("admin", "accesstrade", "year", from, to, default);
         Assert.Equal("2026", yearly.Series[0].Period);
         Assert.Single(yearly.Series, x => x.Period == "2027");
+        Assert.False(daily.PreviousPeriod.HasData);
+
+        repository.ReportRows[new DateOnly(2026, 12, 30)] = (0, 0, 0m);
+        var zeroPrevious = await service.Overview("admin", "accesstrade", "day", from, to, default);
+        Assert.True(zeroPrevious.PreviousPeriod.HasData);
+        Assert.Equal(0m, zeroPrevious.PreviousPeriod.Revenue);
     }
 
     [Fact]
@@ -406,18 +412,18 @@ public sealed class AffiliateReportServiceTests
         public IReadOnlySet<string> ScheduledCodes { get; private set; } = new HashSet<string>();
         public Task<AffiliateReportNetwork?> FindReportNetwork(string code, CancellationToken ct) => Task.FromResult<AffiliateReportNetwork?>(new(1, code, true, "credential-key", null));
         public Task<int> CountSuccessfulLinks(int networkId, DateTime fromUtc, DateTime toUtc, CancellationToken ct) => Task.FromResult(0);
-        public Task<IReadOnlyDictionary<DateOnly, (int Links, int Orders, decimal Revenue)>> ReadOverview(int networkId, DateOnly from, DateOnly to,
+        public Dictionary<DateOnly, (int Links, int Orders, decimal Revenue)> ReportRows { get; } = new()
+        {
+            [new(2026, 12, 31)] = (2, 3, 15m),
+            [new(2027, 1, 1)] = (3, 4, 20m)
+        };
+        public Task<AffiliateReportData> ReadOverview(int networkId, DateOnly from, DateOnly to,
             DateTime fromUtc, DateTime toUtc, CancellationToken ct)
         {
             ReadCalls++;
             FromUtcCalls.Add(fromUtc);
-            IReadOnlyDictionary<DateOnly, (int, int, decimal)> data = new Dictionary<DateOnly, (int, int, decimal)>
-            {
-                [new(2026, 12, 31)] = (2, 3, 15m),
-                [new(2027, 1, 1)] = (3, 4, 20m)
-            };
-            return Task.FromResult<IReadOnlyDictionary<DateOnly, (int Links, int Orders, decimal Revenue)>>(data
-                .Where(x => x.Key >= from && x.Key <= to).ToDictionary(x => x.Key, x => x.Value));
+            var daily = ReportRows.Where(x => x.Key >= from && x.Key <= to).ToDictionary(x => x.Key, x => x.Value);
+            return Task.FromResult(new AffiliateReportData(daily, daily.Count > 0));
         }
         public Task<AffiliateSyncJobResult> EnqueueSync(string code, DateTime nowUtc, TimeSpan cooldown, CancellationToken ct) => Task.FromResult(new AffiliateSyncJobResult(Guid.NewGuid(), code, "queued"));
         public Task<IReadOnlyList<AffiliateReportSyncWorkItem>> EnqueueScheduled(IReadOnlySet<string> adapterCodes, DateTime nowUtc, CancellationToken ct)

@@ -67,6 +67,8 @@ public sealed class AffiliateNetworkPersistenceTests(SqlServerTestFixture fixtur
             Assert.Equal(30m, overview.Totals.Revenue);
             Assert.Equal(1, overview.Totals.LinksCreated);
             Assert.Contains("reports", overview.Capabilities);
+            Assert.False(overview.PreviousPeriod.HasData);
+            Assert.Equal(0m, overview.PreviousPeriod.Revenue);
             using var syncResponse = await client.PostAsync("/admin/affiliate-networks/accesstrade/sync", null);
             Assert.Equal(HttpStatusCode.Accepted, syncResponse.StatusCode);
             var sync = await syncResponse.Content.ReadFromJsonAsync<AffiliateSyncJobResult>();
@@ -145,7 +147,8 @@ public sealed class AffiliateNetworkPersistenceTests(SqlServerTestFixture fixtur
             await db.SaveChangesAsync();
             var overview = await reports.ReadOverview(accessTradeId, reportDate, reportDate, new DateTime(2026, 12, 1, 17, 0, 0, DateTimeKind.Utc),
                 new DateTime(2026, 12, 2, 17, 0, 0, DateTimeKind.Utc), default);
-            Assert.Equal((1, 5, 32m), overview[reportDate]);
+            Assert.True(overview.HasReportData);
+            Assert.Equal((1, 5, 32m), overview.Daily[reportDate]);
             Assert.Equal(1, await reports.CountSuccessfulLinks(accessTradeId, new DateTime(2026, 12, 1, 17, 0, 0, DateTimeKind.Utc),
                 new DateTime(2026, 12, 2, 17, 0, 0, DateTimeKind.Utc), default));
             var cooldown = await Assert.ThrowsAsync<AffiliateNetworkException>(() => reports.EnqueueSync("accesstrade", DateTime.UtcNow,

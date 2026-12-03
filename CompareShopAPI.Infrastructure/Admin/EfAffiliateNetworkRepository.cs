@@ -61,7 +61,7 @@ public sealed class EfAffiliateNetworkRepository(CompareShopDbContext db) : IAff
         await db.AffiliateNetworkLinks.CountAsync(x => x.NetworkId == networkId && x.Status == "success" &&
             x.CreatedAtUtc >= fromUtc && x.CreatedAtUtc < toUtc, ct);
 
-    public async Task<IReadOnlyDictionary<DateOnly, (int Links, int Orders, decimal Revenue)>> ReadOverview(int networkId, DateOnly from, DateOnly to,
+    public async Task<AffiliateReportData> ReadOverview(int networkId, DateOnly from, DateOnly to,
         DateTime fromUtc, DateTime toUtc, CancellationToken ct)
     {
         var values = new Dictionary<DateOnly, (int Links, int Orders, decimal Revenue)>();
@@ -79,7 +79,7 @@ public sealed class EfAffiliateNetworkRepository(CompareShopDbContext db) : IAff
             values.TryGetValue(date, out var current);
             values[date] = (row.Count, current.Orders, current.Revenue);
         }
-        return values;
+        return new AffiliateReportData(values, reports.Count > 0);
     }
 
     public async Task<AffiliateSyncJobResult> EnqueueSync(string code, DateTime nowUtc, TimeSpan cooldown, CancellationToken ct)

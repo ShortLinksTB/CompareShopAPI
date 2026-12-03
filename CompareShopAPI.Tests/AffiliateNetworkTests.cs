@@ -1,9 +1,15 @@
+extern alias Workers;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using CompareShopAPI.Application.Admin;
 using CompareShopAPI.Infrastructure.Admin;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using AffiliateReportSyncWorker = Workers::CompareShopAPI.Workers.Admin.AffiliateReportSyncWorker;
+using WorkerAffiliateReportRegistration = Workers::CompareShopAPI.Workers.Admin.AffiliateReportWorkerRegistration;
 using Xunit;
 
 namespace CompareShopAPI.Tests;
@@ -95,6 +101,60 @@ public sealed class AffiliateNetworkTests
         var exception = await Assert.ThrowsAsync<AffiliateNetworkException>(() => adapter.ListCampaignsAsync(new(1, 20, null), "missing", default));
         Assert.Equal("affiliate_network.credential_not_configured", exception.Code);
         Assert.Equal(503, exception.StatusCode);
+    }
+
+    [Fact]
+    public async Task AccessTrade_report_maps_status_commission_and_vietnam_day_and_caches_one_minute()
+    {
+        var calls = 0;
+        var handler = new FakeHandler((request, _) =>
+        {
+            calls++;
+            var query = Uri.UnescapeDataString(request.RequestUri!.Query);
+            Assert.Contains("since=2026-12-01T17:00:00.0000000+00:00", query);
+            Assert.Contains("until=2026-12-02T17:00:00.0000000+00:00", query);
+            Assert.Contains("limit=300", query);
+            var commission = query.Contains("status=0") ? "12.5" : query.Contains("status=1") ? "5" : "99";
+            return Task.FromResult(Json(HttpStatusCode.OK, "{\"data\":[{\"sales_time\":\"2026-12-02T01:00:00\",\"pub_commission\":" + commission + ",\"buyer_email\":\"discard@example.test\"}]}"));
+        });
+        var adapter = new AccessTradeAdapter(new HttpClient(handler) { BaseAddress = new Uri("https://api.accesstrade.vn") }, new StubCredentialProvider("report-key"));
+
+        var credentialKey = "report-cache-test-" + Guid.NewGuid();
+        var query = new ReportQuery(new DateOnly(2026, 12, 2), new DateOnly(2026, 12, 2));
+        var result = await adapter.GetReportAsync(query, credentialKey, default);
+        var day = Assert.Single(result);
+        Assert.Equal(new DateOnly(2026, 12, 2), day.Date);
+        Assert.Equal(3, day.Orders);
+        Assert.Equal(12.5m, day.RevenuePending);
+        Assert.Equal(5m, day.RevenueApproved);
+        Assert.Equal(99m, day.RevenueRejected);
+        Assert.DoesNotContain("buyer_email", System.Text.Json.JsonSerializer.Serialize(day));
+        Assert.Equal(3, calls);
+        await adapter.GetReportAsync(query, credentialKey, default);
+        Assert.Equal(3, calls);
+    }
+
+    [Fact]
+    public async Task AccessTrade_report_follows_full_pages_without_losing_last_page()
+    {
+        var calls = 0;
+        var fullPage = "{\"data\":[" + string.Join(',', Enumerable.Repeat("{\"sales_time\":\"2026-12-02T01:00:00\",\"pub_commission\":1}", 300)) + "]}";
+        var handler = new FakeHandler((request, _) =>
+        {
+            calls++;
+            var query = Uri.UnescapeDataString(request.RequestUri!.Query);
+            var pageOnePending = query.Contains("status=0") && query.Contains("page=1");
+            var pageTwoPending = query.Contains("status=0") && query.Contains("page=2");
+            return Task.FromResult(Json(HttpStatusCode.OK, pageOnePending ? fullPage : pageTwoPending
+                ? "{\"data\":[{\"sales_time\":\"2026-12-02T01:00:00\",\"pub_commission\":2}]}" : "{\"data\":[]}"));
+        });
+        var adapter = new AccessTradeAdapter(new HttpClient(handler) { BaseAddress = new Uri("https://api.accesstrade.vn") }, new StubCredentialProvider("pagination-key"));
+
+        var result = await adapter.GetReportAsync(new(new DateOnly(2026, 12, 2), new DateOnly(2026, 12, 2)), "pagination-" + Guid.NewGuid(), default);
+        var day = Assert.Single(result);
+        Assert.Equal(301, day.Orders);
+        Assert.Equal(302m, day.RevenuePending);
+        Assert.Equal(4, calls);
     }
 
     private static HttpResponseMessage Json(HttpStatusCode status, string body) => new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
@@ -209,5 +269,164 @@ public sealed class AffiliateNetworkServiceTests
             IReadOnlyList<NetworkLinkResult> results, string actor, DateTime nowUtc, CancellationToken ct)
         { HistoryWrites++; return Task.CompletedTask; }
         public Task<NetworkLinkPage> ListLinks(string code, AffiliateLinkFilter filter, CancellationToken ct) => Task.FromResult(new NetworkLinkPage([], filter.Page, filter.PageSize, 0, 0));
+    }
+}
+
+public sealed class AffiliateReportServiceTests
+{
+    [Fact]
+    public async Task Overview_groups_day_month_year_in_vietnam_and_excludes_rejected_revenue()
+    {
+        var repository = new ReportRepository();
+        var adapter = new ReportAdapter();
+        var service = new AffiliateReportService(repository, new AffiliateNetworkAdapterRegistry([adapter]), new AllowReportPermission(),
+            new FixedTimeProvider(DateTimeOffset.Parse("2027-01-02T00:00:00Z")));
+        var from = new DateOnly(2026, 12, 31);
+        var to = new DateOnly(2027, 1, 1);
+
+        var daily = await service.Overview("admin", "accesstrade", "day", from, to, default);
+        Assert.Equal(2, daily.Series.Count);
+        Assert.Equal("2026-12-31", daily.Series[0].Period);
+        Assert.Equal("2027-01-01", daily.Series[1].Period);
+        Assert.Equal(5, daily.Totals.LinksCreated);
+        Assert.Equal(7, daily.Totals.Orders);
+        Assert.Equal(35m, daily.Totals.Revenue);
+        Assert.Equal(DateTimeKind.Utc, repository.FromUtcCalls[0].Kind);
+        Assert.Equal(new DateTime(2026, 12, 30, 17, 0, 0, DateTimeKind.Utc), repository.FromUtcCalls[0]);
+
+        var monthly = await service.Overview("admin", "accesstrade", "month", from, to, default);
+        Assert.Equal(new[] { "2026-12", "2027-01" }, monthly.Series.Select(x => x.Period));
+        var yearly = await service.Overview("admin", "accesstrade", "year", from, to, default);
+        Assert.Equal("2026", yearly.Series[0].Period);
+        Assert.Single(yearly.Series, x => x.Period == "2027");
+    }
+
+    [Fact]
+    public async Task Overview_rejects_unauthorized_or_invalid_ranges_before_reading_data()
+    {
+        var repository = new ReportRepository();
+        var service = new AffiliateReportService(repository, new AffiliateNetworkAdapterRegistry([new ReportAdapter()]),
+            new AllowReportPermission(false), TimeProvider.System);
+        var denied = await Assert.ThrowsAsync<AffiliateNetworkException>(() => service.Overview("reader", "accesstrade", "day",
+            new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 2), default));
+        Assert.Equal(403, denied.StatusCode);
+        Assert.Equal(0, repository.ReadCalls);
+
+        service = new AffiliateReportService(repository, new AffiliateNetworkAdapterRegistry([new ReportAdapter()]), new AllowReportPermission(), TimeProvider.System);
+        var invalid = await Assert.ThrowsAsync<AffiliateNetworkException>(() => service.Overview("admin", "accesstrade", "week",
+            new DateOnly(2026, 12, 2), new DateOnly(2026, 12, 1), default));
+        Assert.Equal("affiliate_network.invalid_report_query", invalid.Code);
+        Assert.Equal(0, repository.ReadCalls);
+    }
+
+    [Fact]
+    public async Task Sync_processor_replaces_a_complete_daily_window_and_records_safe_failures()
+    {
+        var now = DateTimeOffset.Parse("2027-01-02T00:00:00Z");
+        var day = new NetworkReportDay(new DateOnly(2026, 12, 31), 2, 3m, 5m, 7m);
+        var repository = new ReportRepository
+        {
+            NextJob = new(Guid.NewGuid(), 1, "accesstrade", "credential-key", "queued")
+        };
+        var processor = new AffiliateReportSyncProcessor(repository,
+            new AffiliateNetworkAdapterRegistry([new ReportAdapter([day])]), new FixedTimeProvider(now), NullLogger<AffiliateReportSyncProcessor>.Instance);
+
+        Assert.True(await processor.ProcessNext(default));
+        Assert.Equal(30, repository.CompletedDays!.Count);
+        Assert.Equal(day, repository.CompletedDays.Single(x => x.Date == day.Date));
+        Assert.Equal(0, repository.CompletedDays.Single(x => x.Date == new DateOnly(2026, 12, 3)).Orders);
+        Assert.Null(repository.FailedCode);
+        Assert.False(await processor.ProcessNext(default));
+
+        repository.NextJob = new(Guid.NewGuid(), 1, "accesstrade", "credential-key", "queued");
+        var failing = new AffiliateReportSyncProcessor(repository,
+            new AffiliateNetworkAdapterRegistry([new ReportAdapter(failure: new AffiliateNetworkException("affiliate_network.rate_limited", 429))]),
+            new FixedTimeProvider(now), NullLogger<AffiliateReportSyncProcessor>.Instance);
+        Assert.True(await failing.ProcessNext(default));
+        Assert.Equal("affiliate_network.rate_limited", repository.FailedCode);
+    }
+
+    [Fact]
+    public async Task Background_worker_schedules_supported_adapters_and_stops_on_cancellation()
+    {
+        var repository = new ReportRepository();
+        var registry = new AffiliateNetworkAdapterRegistry([new ReportAdapter()]);
+        var services = new ServiceCollection();
+        services.AddSingleton<IAffiliateReportRepository>(repository);
+        services.AddSingleton<IAffiliateNetworkAdapterRegistry>(registry);
+        services.AddSingleton<TimeProvider>(new FixedTimeProvider(DateTimeOffset.Parse("2027-01-02T00:00:00Z")));
+        services.AddScoped<AffiliateReportSyncProcessor>(provider => new(provider.GetRequiredService<IAffiliateReportRepository>(),
+            provider.GetRequiredService<IAffiliateNetworkAdapterRegistry>(), provider.GetRequiredService<TimeProvider>(),
+            NullLogger<AffiliateReportSyncProcessor>.Instance));
+        await using var provider = services.BuildServiceProvider();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        { ["AffiliateNetworks:ReportSync:IntervalMinutes"] = "60" }).Build();
+        var worker = new AffiliateReportSyncWorker(provider.GetRequiredService<IServiceScopeFactory>(), config,
+            NullLogger<AffiliateReportSyncWorker>.Instance);
+
+        await worker.StartAsync(default);
+        await repository.Scheduled.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await worker.StopAsync(CancellationToken.None);
+        Assert.Contains("accesstrade", repository.ScheduledCodes);
+    }
+
+    [Fact]
+    public void Worker_registration_wires_report_adapter_store_and_hosted_worker()
+    {
+        var services = new ServiceCollection();
+        WorkerAffiliateReportRegistration.AddAffiliateReportSyncWorker(services);
+        Assert.Contains(services, descriptor => descriptor.ServiceType == typeof(IAffiliateReportRepository));
+        Assert.Contains(services, descriptor => descriptor.ServiceType == typeof(IAffiliateNetworkAdapterRegistry));
+        Assert.Contains(services, descriptor => descriptor.ServiceType == typeof(IHostedService) && descriptor.Lifetime == ServiceLifetime.Singleton);
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset value) : TimeProvider { public override DateTimeOffset GetUtcNow() => value; }
+    private sealed class AllowReportPermission(bool allow = true) : IAdminPermissionReader
+    { public Task<bool> HasPermission(string subject, string permission, CancellationToken ct) => Task.FromResult(allow); }
+    private sealed class ReportAdapter(IReadOnlyList<NetworkReportDay>? days = null, AffiliateNetworkException? failure = null) : IAffiliateReportAdapter
+    {
+        public string Code => "accesstrade";
+        public AffiliateNetworkCapabilities Capabilities => AffiliateNetworkCapabilities.Reports | AffiliateNetworkCapabilities.CreateLink;
+        public Task<CampaignPage> ListCampaignsAsync(CampaignQuery query, string? credentialKey, CancellationToken ct) => Task.FromResult(new CampaignPage([], query.Page, query.PageSize, 0, 0, false));
+        public Task<IReadOnlyList<NetworkLinkResult>> CreateLinkAsync(CreateNetworkLinkRequest request, string? credentialKey, CancellationToken ct) => Task.FromResult<IReadOnlyList<NetworkLinkResult>>([]);
+        public Task<IReadOnlyList<NetworkReportDay>> GetReportAsync(ReportQuery query, string? credentialKey, CancellationToken ct)
+        {
+            if (failure is not null) throw failure;
+            return Task.FromResult(days ?? []);
+        }
+    }
+    private sealed class ReportRepository : IAffiliateReportRepository
+    {
+        public int ReadCalls { get; private set; }
+        public List<DateTime> FromUtcCalls { get; } = [];
+        public AffiliateReportSyncWorkItem? NextJob { get; set; }
+        public IReadOnlyList<NetworkReportDay>? CompletedDays { get; private set; }
+        public string? FailedCode { get; private set; }
+        public TaskCompletionSource Scheduled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public IReadOnlySet<string> ScheduledCodes { get; private set; } = new HashSet<string>();
+        public Task<AffiliateReportNetwork?> FindReportNetwork(string code, CancellationToken ct) => Task.FromResult<AffiliateReportNetwork?>(new(1, code, true, "credential-key", null));
+        public Task<int> CountSuccessfulLinks(int networkId, DateTime fromUtc, DateTime toUtc, CancellationToken ct) => Task.FromResult(0);
+        public Task<IReadOnlyDictionary<DateOnly, (int Links, int Orders, decimal Revenue)>> ReadOverview(int networkId, DateOnly from, DateOnly to,
+            DateTime fromUtc, DateTime toUtc, CancellationToken ct)
+        {
+            ReadCalls++;
+            FromUtcCalls.Add(fromUtc);
+            IReadOnlyDictionary<DateOnly, (int, int, decimal)> data = new Dictionary<DateOnly, (int, int, decimal)>
+            {
+                [new(2026, 12, 31)] = (2, 3, 15m),
+                [new(2027, 1, 1)] = (3, 4, 20m)
+            };
+            return Task.FromResult<IReadOnlyDictionary<DateOnly, (int Links, int Orders, decimal Revenue)>>(data
+                .Where(x => x.Key >= from && x.Key <= to).ToDictionary(x => x.Key, x => x.Value));
+        }
+        public Task<AffiliateSyncJobResult> EnqueueSync(string code, DateTime nowUtc, TimeSpan cooldown, CancellationToken ct) => Task.FromResult(new AffiliateSyncJobResult(Guid.NewGuid(), code, "queued"));
+        public Task<IReadOnlyList<AffiliateReportSyncWorkItem>> EnqueueScheduled(IReadOnlySet<string> adapterCodes, DateTime nowUtc, CancellationToken ct)
+        { ScheduledCodes = adapterCodes; Scheduled.TrySetResult(); return Task.FromResult<IReadOnlyList<AffiliateReportSyncWorkItem>>([]); }
+        public Task<AffiliateReportSyncWorkItem?> ClaimNext(DateTime nowUtc, CancellationToken ct)
+        { var current = NextJob; NextJob = null; return Task.FromResult(current); }
+        public Task CompleteJob(Guid id, IReadOnlyList<NetworkReportDay> days, DateTime nowUtc, CancellationToken ct)
+        { CompletedDays = days; return Task.CompletedTask; }
+        public Task FailJob(Guid id, string errorCode, DateTime nowUtc, CancellationToken ct)
+        { FailedCode = errorCode; return Task.CompletedTask; }
     }
 }

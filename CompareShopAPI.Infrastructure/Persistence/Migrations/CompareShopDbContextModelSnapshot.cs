@@ -191,6 +191,35 @@ namespace CompareShopAPI.Infrastructure.Persistence.Migrations
                     b.ToTable("AdminUserRoles");
                 });
 
+            modelBuilder.Entity("CompareShopAPI.Domain.Admin.AffiliateReportDaily", b =>
+                {
+                    b.Property<int>("NetworkId").HasColumnType("int");
+                    b.Property<DateOnly>("Date").HasColumnType("date");
+                    b.Property<int>("Orders").HasColumnType("int");
+                    b.Property<decimal>("RevenuePending").HasPrecision(18, 2).HasColumnType("decimal(18,2)");
+                    b.Property<decimal>("RevenueApproved").HasPrecision(18, 2).HasColumnType("decimal(18,2)");
+                    b.Property<decimal>("RevenueRejected").HasPrecision(18, 2).HasColumnType("decimal(18,2)");
+                    b.Property<int?>("Clicks").HasColumnType("int");
+                    b.Property<DateTime>("SyncedAtUtc").HasColumnType("datetime2");
+                    b.HasKey("NetworkId", "Date");
+                    b.ToTable("AffiliateReportDaily");
+                });
+
+            modelBuilder.Entity("CompareShopAPI.Domain.Admin.AffiliateReportSyncJob", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uniqueidentifier");
+                    b.Property<int>("NetworkId").HasColumnType("int");
+                    b.Property<string>("Status").IsRequired().HasMaxLength(20).HasColumnType("nvarchar(20)");
+                    b.Property<DateTime>("RequestedAtUtc").HasColumnType("datetime2");
+                    b.Property<DateTime?>("StartedAtUtc").HasColumnType("datetime2");
+                    b.Property<DateTime?>("CompletedAtUtc").HasColumnType("datetime2");
+                    b.Property<string>("ErrorCode").HasMaxLength(100).HasColumnType("nvarchar(100)");
+                    b.HasKey("Id");
+                    b.HasIndex("Status", "RequestedAtUtc");
+                    b.HasIndex("NetworkId").IsUnique().HasFilter("[Status] IN ('queued', 'running')");
+                    b.ToTable("AffiliateReportSyncJobs");
+                });
+
             modelBuilder.Entity("CompareShopAPI.Domain.Admin.AffiliateNetworkLink", b =>
                 {
                     b.Property<long>("Id")
@@ -1734,6 +1763,18 @@ namespace CompareShopAPI.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Network");
+                });
+
+            modelBuilder.Entity("CompareShopAPI.Domain.Admin.AffiliateReportDaily", b =>
+                {
+                    b.HasOne("CompareShopAPI.Domain.Admin.AffiliatePlatform", null)
+                        .WithMany().HasForeignKey("NetworkId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                });
+
+            modelBuilder.Entity("CompareShopAPI.Domain.Admin.AffiliateReportSyncJob", b =>
+                {
+                    b.HasOne("CompareShopAPI.Domain.Admin.AffiliatePlatform", null)
+                        .WithMany().HasForeignKey("NetworkId").OnDelete(DeleteBehavior.Restrict).IsRequired();
                 });
 
             modelBuilder.Entity("CompareShopAPI.Domain.Admin.BannedItem", b =>

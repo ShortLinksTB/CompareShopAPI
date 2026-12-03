@@ -35,6 +35,8 @@ public sealed class CompareShopDbContext(DbContextOptions<CompareShopDbContext> 
     public DbSet<BannedItem> BannedItems => Set<BannedItem>();
     public DbSet<AffiliatePlatform> AffiliatePlatforms => Set<AffiliatePlatform>();
     public DbSet<AffiliateNetworkLink> AffiliateNetworkLinks => Set<AffiliateNetworkLink>();
+    public DbSet<AffiliateReportDaily> AffiliateReportDaily => Set<AffiliateReportDaily>();
+    public DbSet<AffiliateReportSyncJob> AffiliateReportSyncJobs => Set<AffiliateReportSyncJob>();
     public DbSet<BannedItemOutboxMessage> BannedItemOutboxMessages => Set<BannedItemOutboxMessage>();
     public DbSet<ProductMatching> ProductMatchings => Set<ProductMatching>();
     public DbSet<CompareShopAPI.Domain.Admin.MatchingDecision> MatchingDecisions => Set<CompareShopAPI.Domain.Admin.MatchingDecision>();
@@ -73,6 +75,18 @@ public sealed class CompareShopDbContext(DbContextOptions<CompareShopDbContext> 
         model.Entity<AffiliateNetworkLink>().HasIndex(x => new { x.NetworkId, x.CreatedAtUtc });
         model.Entity<AffiliateNetworkLink>().HasIndex(x => new { x.NetworkId, x.CampaignExternalId, x.CreatedAtUtc });
         model.Entity<AffiliateNetworkLink>().HasOne(x => x.Network).WithMany().HasForeignKey(x => x.NetworkId).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<AffiliateReportDaily>().HasKey(x => new { x.NetworkId, x.Date });
+        model.Entity<AffiliateReportDaily>().Property(x => x.Date).HasColumnType("date");
+        model.Entity<AffiliateReportDaily>().Property(x => x.RevenuePending).HasPrecision(18, 2);
+        model.Entity<AffiliateReportDaily>().Property(x => x.RevenueApproved).HasPrecision(18, 2);
+        model.Entity<AffiliateReportDaily>().Property(x => x.RevenueRejected).HasPrecision(18, 2);
+        model.Entity<AffiliateReportDaily>().HasOne<AffiliatePlatform>().WithMany().HasForeignKey(x => x.NetworkId).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<AffiliateReportSyncJob>().HasKey(x => x.Id);
+        model.Entity<AffiliateReportSyncJob>().Property(x => x.Status).HasMaxLength(20).IsRequired();
+        model.Entity<AffiliateReportSyncJob>().Property(x => x.ErrorCode).HasMaxLength(100);
+        model.Entity<AffiliateReportSyncJob>().HasIndex(x => new { x.Status, x.RequestedAtUtc });
+        model.Entity<AffiliateReportSyncJob>().HasIndex(x => x.NetworkId).IsUnique().HasFilter("[Status] IN ('queued', 'running')");
+        model.Entity<AffiliateReportSyncJob>().HasOne<AffiliatePlatform>().WithMany().HasForeignKey(x => x.NetworkId).OnDelete(DeleteBehavior.Restrict);
         model.Entity<AffiliatePlatform>().Property(x => x.HomeUrl).HasMaxLength(2048);
         model.Entity<AffiliatePlatform>().Property(x => x.Notes);
         model.Entity<Country>().HasKey(x => x.Id); model.Entity<Country>().HasIndex(x => x.Code).IsUnique();

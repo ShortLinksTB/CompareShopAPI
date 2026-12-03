@@ -122,9 +122,10 @@ public sealed class AffiliateNetworkService(IAffiliateNetworkRepository reposito
     }
     private static IReadOnlyList<string> CapabilityNames(AffiliateNetworkCapabilities capabilities)
     {
-        var names = new List<string>(2);
+        var names = new List<string>(3);
         if (capabilities.HasFlag(AffiliateNetworkCapabilities.ListCampaigns)) names.Add("listCampaigns");
         if (capabilities.HasFlag(AffiliateNetworkCapabilities.CreateLink)) names.Add("createLink");
+        if (capabilities.HasFlag(AffiliateNetworkCapabilities.Reports)) names.Add("reports");
         return names;
     }
 

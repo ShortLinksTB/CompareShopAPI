@@ -75,10 +75,14 @@ public sealed class AdminReadOnlyRoleIntegrationTests(SqlServerTestFixture fixtu
             var countriesReadResponse = await client.GetAsync("/admin/countries");
             Assert.Equal(HttpStatusCode.OK, countriesReadResponse.StatusCode);
             Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/countries")).StatusCode);
-            foreach (var method in new[] { HttpMethod.Head, HttpMethod.Options })
+            using (var headResponse = await client.SendAsync(new HttpRequestMessage(HttpMethod.Head, "/admin/countries")))
             {
-                using var allowedReadMethod = await client.SendAsync(new HttpRequestMessage(method, "/admin/me/permissions"));
-                Assert.NotEqual(HttpStatusCode.Forbidden, allowedReadMethod.StatusCode);
+                Assert.Equal(HttpStatusCode.OK, headResponse.StatusCode);
+                Assert.Empty(await headResponse.Content.ReadAsByteArrayAsync());
+            }
+            using (var optionsResponse = await client.SendAsync(new HttpRequestMessage(HttpMethod.Options, "/admin/me/permissions")))
+            {
+                Assert.NotEqual(HttpStatusCode.Forbidden, optionsResponse.StatusCode);
             }
             using var stateAfterGet = new CompareShopDbContext(options);
             Assert.Equal(userCountBeforeGet, await stateAfterGet.Users.CountAsync());

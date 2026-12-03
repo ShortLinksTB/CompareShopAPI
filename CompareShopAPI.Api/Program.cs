@@ -201,6 +201,8 @@ if (migrateOnlyRequested)
 }
 if (await CatalogSeedCommand.TryRunAsync(args, app.Environment, app.Configuration, app.Services, app.Logger)) return;
 if (await MatchingFixtureCommand.TryRunAsync(args, app.Environment, app.Configuration, app.Services)) return;
+app.UseMiddleware<AdminHeadRequestMiddleware>();
+app.UseRouting();
 app.UseCors("UiClients");
 app.UseAuthentication();
 app.UseMiddleware<AdminIdentityProvisioningMiddleware>();

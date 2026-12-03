@@ -118,6 +118,7 @@ public sealed record AdminRoleAssignmentSnapshot(
 
 public interface IAdminData
 {
+    Task<bool> IsReadOnlyRole(string subject, CancellationToken ct);
     Task<bool> HasPermission(string subject, string permission, CancellationToken ct);
     Task<IReadOnlyList<string>> PermissionsForSubject(string subject, CancellationToken ct);
     Task<bool> BootstrapFirstAdmin(string subject, CancellationToken ct);

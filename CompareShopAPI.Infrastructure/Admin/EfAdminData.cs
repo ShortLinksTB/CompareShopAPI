@@ -18,17 +18,41 @@ using DomainUser = CompareShopAPI.Domain.UserCommerce.User;
 
 namespace CompareShopAPI.Infrastructure.Admin;
 
-public sealed class EfAdminData(CompareShopDbContext db, TimeProvider clock) : IAdminData, IAdminPermissionReader, IProductImageFileCatalog
+public sealed class EfAdminData(CompareShopDbContext db, TimeProvider clock, IReadOnlySet<string>? readOnlyRoles = null) : IAdminData, IAdminPermissionReader, IProductImageFileCatalog
 {
+    private IReadOnlySet<string> ReadOnlyRoles { get; } = readOnlyRoles ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    private async Task<bool> HasConfiguredReadOnlyRole(string subject, CancellationToken ct)
+    {
+        if (ReadOnlyRoles.Count == 0) return false;
+        var configuredNames = ReadOnlyRoles.Select(role => role.ToUpperInvariant()).ToArray();
+        return await db.AdminUserRoles.AsNoTracking()
+            .Join(db.Users.AsNoTracking(), assignment => assignment.UserId, user => user.Id, (assignment, user) => new { assignment.RoleId, user.KeycloakSubject })
+            .Where(assignment => assignment.KeycloakSubject == subject)
+            .Join(db.AdminRoles.AsNoTracking(), assignment => assignment.RoleId, role => role.Id, (_, role) => role.Name.ToUpper())
+            .AnyAsync(name => configuredNames.Contains(name), ct);
+    }
+
+    public Task<bool> IsReadOnlyRole(string subject, CancellationToken ct) => HasConfiguredReadOnlyRole(subject, ct);
+
     public Task<bool> ActiveCountry(int id, CancellationToken ct) => db.Countries.AnyAsync(x => x.Id == id && x.IsActive, ct);
     public Task<bool> CountryExists(int id, CancellationToken ct) => db.Countries.AnyAsync(x => x.Id == id, ct);
-    public Task<bool> HasPermission(string subject, string permission, CancellationToken ct) => db.AdminUserRoles.AsNoTracking()
+    public async Task<bool> HasPermission(string subject, string permission, CancellationToken ct)
+    {
+        if (await HasConfiguredReadOnlyRole(subject, ct)) return true;
+        return await db.AdminUserRoles.AsNoTracking()
         .Join(db.Users.AsNoTracking(), ur => ur.UserId, user => user.Id, (ur, user) => new { ur.RoleId, user.KeycloakSubject })
         .Where(ur => ur.KeycloakSubject == subject)
         .Join(db.AdminRolePermissions, ur => ur.RoleId, rp => rp.RoleId, (_, rp) => rp.PermissionId)
         .Join(db.AdminPermissions, id => id, p => p.Id, (_, p) => p.Key).AnyAsync(key => key == permission, ct);
+    }
 
-    public async Task<IReadOnlyList<string>> PermissionsForSubject(string subject, CancellationToken ct) => await db.AdminUserRoles.AsNoTracking()
+    public async Task<IReadOnlyList<string>> PermissionsForSubject(string subject, CancellationToken ct)
+    {
+        if (await HasConfiguredReadOnlyRole(subject, ct))
+            return await db.AdminPermissions.AsNoTracking().Select(permission => permission.Key).Distinct().OrderBy(key => key).ToListAsync(ct);
+
+        return await db.AdminUserRoles.AsNoTracking()
         .Join(db.Users.AsNoTracking(), ur => ur.UserId, user => user.Id, (ur, user) => new { ur.RoleId, user.KeycloakSubject })
         .Where(ur => ur.KeycloakSubject == subject)
         .Join(db.AdminRolePermissions.AsNoTracking(), ur => ur.RoleId, rp => rp.RoleId, (_, rp) => rp.PermissionId)
@@ -36,6 +60,7 @@ public sealed class EfAdminData(CompareShopDbContext db, TimeProvider clock) : I
         .Distinct()
         .OrderBy(key => key)
         .ToListAsync(ct);
+    }
 
     public async Task<bool> BootstrapFirstAdmin(string subject, CancellationToken ct)
     {

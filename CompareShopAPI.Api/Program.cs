@@ -76,7 +76,11 @@ builder.Services.AddScoped<IUserCommerceRepository, EfUserCommerceRepository>();
 builder.Services.AddScoped<WishlistService>();
 builder.Services.AddScoped<PriceAlertService>();
 builder.Services.AddScoped<PriceHistoryService>();
-builder.Services.AddScoped<IAdminData, EfAdminData>();
+builder.Services.AddScoped<IAdminData>(services => new EfAdminData(
+    services.GetRequiredService<CompareShopDbContext>(), services.GetRequiredService<TimeProvider>(),
+    services.GetRequiredService<IConfiguration>().GetSection("Admin:ReadOnlyRoles").Get<string[]>()
+        ?.Where(role => !string.IsNullOrWhiteSpace(role)).Select(role => role.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase)
+        ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase)));
 builder.Services.AddScoped<IProductImageFileCatalog>(services => services.GetRequiredService<IAdminData>() as IProductImageFileCatalog
     ?? throw new InvalidOperationException("Product image Files catalog is unavailable."));
 builder.Services.AddScoped<IBannedItemData, EfBannedItemData>();
@@ -195,6 +199,7 @@ app.UseCors("UiClients");
 app.UseAuthentication();
 app.UseMiddleware<AdminIdentityProvisioningMiddleware>();
 app.UseAuthorization();
+app.UseMiddleware<AdminReadOnlyRoleMiddleware>();
 app.MapHealthChecks("/health", new HealthCheckOptions { Predicate = _ => false }).AllowAnonymous();
 app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") }).AllowAnonymous();
 app.MapGroup("/admin").RequireAuthorization("Admin").MapAdminEndpoints();

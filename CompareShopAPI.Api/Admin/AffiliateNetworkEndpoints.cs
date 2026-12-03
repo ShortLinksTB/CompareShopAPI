@@ -9,6 +9,21 @@ public static class AffiliateNetworkEndpoints
     public static RouteGroupBuilder MapAffiliateNetworkEndpoints(this RouteGroupBuilder admin)
     {
         var group = admin.MapGroup("/affiliate-networks");
+        group.MapGet("/{code}/overview", async (HttpContext c, string code, string? granularity, DateOnly? from, DateOnly? to,
+            AffiliateReportService reports, TimeProvider clock, CancellationToken ct) =>
+        {
+            var vietnam = GetVietnamTimeZone();
+            var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(clock.GetUtcNow().UtcDateTime, vietnam));
+            var end = to ?? today;
+            var start = from ?? end.AddDays(-29);
+            return await Run(c, () => reports.Overview(Subject(c), code, granularity ?? "day", start, end, ct));
+        });
+        group.MapPost("/{code}/sync", async (HttpContext c, string code, AffiliateReportService reports, CancellationToken ct) =>
+        {
+            try { return Results.Accepted(value: await reports.Enqueue(Subject(c), code, ct)); }
+            catch (AffiliateNetworkException ex) { return Results.Problem(ex.Code, statusCode: ex.StatusCode, extensions: new Dictionary<string, object?> { ["code"] = ex.Code }); }
+            catch (OperationCanceledException) when (c.RequestAborted.IsCancellationRequested) { throw; }
+        });
         group.MapGet("/", async (HttpContext c, AffiliateNetworkService service, CancellationToken ct) => await Run(c, async () => new { items = await service.List(Subject(c), ct) }));
         group.MapGet("/{code}/campaigns", async (HttpContext c, string code, int? page, int? pageSize, string? approval, AffiliateNetworkService service, CancellationToken ct) =>
             await Run(c, () => service.Campaigns(Subject(c), code, page ?? 1, pageSize ?? 20, approval, ct)));
@@ -41,6 +56,11 @@ public static class AffiliateNetworkEndpoints
     }
 
     private static string? Subject(HttpContext context) => context.User.FindFirst("sub")?.Value;
+    private static TimeZoneInfo GetVietnamTimeZone()
+    {
+        try { return TimeZoneInfo.FindSystemTimeZoneById("Asia/Ho_Chi_Minh"); }
+        catch (TimeZoneNotFoundException) { return TimeZoneInfo.FindSystemTimeZoneById("SE Asia Standard Time"); }
+    }
     private static string Escape(string? value) => "\"" + (value ?? "").Replace("\"", "\"\"") + "\"";
     private static async Task<IResult> Run<T>(HttpContext context, Func<Task<T>> action)
     {

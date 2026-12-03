@@ -38,6 +38,11 @@ spec:
                 secretKeyRef:
                   name: compareshop-api
                   key: ConnectionStrings__CompareShopDb
+            - name: AffiliateNetworks__AccessTrade__AccessKey
+              valueFrom:
+                secretKeyRef:
+                  name: compareshop-api
+                  key: AffiliateNetworks__AccessTrade__AccessKey
             - name: PLAYWRIGHT_BROWSERS_PATH
               value: /ms-playwright
           securityContext:

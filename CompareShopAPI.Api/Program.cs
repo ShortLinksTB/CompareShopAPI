@@ -110,7 +110,9 @@ builder.Services.AddScoped<AdminService>(services => new AdminService(
 builder.Services.AddScoped<CategoryImportService>();
 builder.Services.AddScoped<IAffiliatePlatformStore, EfAffiliatePlatformStore>();
 builder.Services.AddScoped<AffiliatePlatformService>();
-builder.Services.AddScoped<IAffiliateNetworkRepository, EfAffiliateNetworkRepository>();
+builder.Services.AddScoped<EfAffiliateNetworkRepository>();
+builder.Services.AddScoped<IAffiliateNetworkRepository>(services => services.GetRequiredService<EfAffiliateNetworkRepository>());
+builder.Services.AddScoped<IAffiliateReportRepository>(services => services.GetRequiredService<EfAffiliateNetworkRepository>());
 builder.Services.AddSingleton<IAffiliateCredentialProvider, ConfigurationAffiliateCredentialProvider>();
 builder.Services.AddHttpClient<AccessTradeAdapter>(client => { client.BaseAddress = new Uri("https://api.accesstrade.vn"); client.Timeout = TimeSpan.FromSeconds(15); });
 builder.Services.AddScoped<IAffiliateNetworkAdapter>(services => services.GetRequiredService<AccessTradeAdapter>());
@@ -123,6 +125,10 @@ builder.Services.AddScoped<AffiliateNetworkService>(services => new AffiliateNet
     services.GetRequiredService<IAffiliateNetworkRepository>(), services.GetRequiredService<IAffiliateNetworkAdapterRegistry>(),
     services.GetRequiredService<IAdminPermissionReader>(), services.GetRequiredService<TimeProvider>(),
     services.GetRequiredService<ILogger<AffiliateNetworkService>>(), services.GetRequiredService<AffiliateNetworkRateLimiter>()));
+builder.Services.AddScoped(services => new AffiliateReportService(services.GetRequiredService<IAffiliateReportRepository>(),
+    services.GetRequiredService<IAffiliateNetworkAdapterRegistry>(), services.GetRequiredService<IAdminPermissionReader>(),
+    services.GetRequiredService<TimeProvider>(), builder.Configuration.GetValue<int?>("AffiliateNetworks:ReportSync:MaxRangeDays") ?? 732,
+    builder.Configuration.GetValue<int?>("AffiliateNetworks:ReportSync:ManualCooldownSeconds") ?? 60));
 builder.Services.AddScoped<IFileRepository, EfFileRepository>();
 builder.Services.AddScoped<IFileObjectStorage, MinioFileObjectStorage>();
 builder.Services.AddSingleton<IImageDerivativeProcessor, SkiaImageDerivativeProcessor>();

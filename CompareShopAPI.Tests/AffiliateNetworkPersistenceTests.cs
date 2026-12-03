@@ -43,6 +43,13 @@ public sealed class AffiliateNetworkPersistenceTests(SqlServerTestFixture fixtur
                 await repository.SaveLinkHistory(platform.Id, "test-network", "campaign-1", "Campaign", request,
                     [new(request.Urls[0], "https://track.test/a", "https://short.test/a", "success", null), new(request.Urls[1], null, null, "error", "affiliate_network.upstream_unauthorized")],
                     actor, DateTime.UtcNow, default);
+                var todayInVietnam = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7));
+                var accessTrade = await setup.AffiliatePlatforms.SingleAsync(x => x.Code == "accesstrade");
+                setup.AffiliateReportDaily.Add(new(accessTrade.Id, todayInVietnam, 3, 10m, 20m, 30m, DateTime.UtcNow));
+                setup.AffiliateNetworkLinks.Add(new AffiliateNetworkLink(accessTrade.Id, "campaign-1", "Campaign", "https://shop.test/report",
+                    "https://track.test/report", "https://short.test/report", null, null, null, null, null, null, null, null, null,
+                    "success", null, actor, DateTime.UtcNow));
+                await setup.SaveChangesAsync();
             }
             var settings = new Dictionary<string, string?> { ["ConnectionStrings:CompareShopDb"] = connection };
             await using var app = new ApiFactory(settings: settings, signing: true);
@@ -52,6 +59,22 @@ public sealed class AffiliateNetworkPersistenceTests(SqlServerTestFixture fixtur
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", ApiFactory.Token("{\"compareshop-admin-ui\":{\"roles\":[\"admin\"]}}", subject: actor));
             var networks = await client.GetFromJsonAsync<NetworkListResponse>("/admin/affiliate-networks");
             Assert.Contains(networks!.Items, x => x.Code == "test-network" && x.Integrated == false);
+            var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7)).ToString("yyyy-MM-dd");
+            using var overviewResponse = await client.GetAsync($"/admin/affiliate-networks/accesstrade/overview?granularity=day&from={today}&to={today}");
+            Assert.Equal(HttpStatusCode.OK, overviewResponse.StatusCode);
+            var overview = await overviewResponse.Content.ReadFromJsonAsync<AffiliateReportOverview>();
+            Assert.Equal(3, overview!.Totals.Orders);
+            Assert.Equal(30m, overview.Totals.Revenue);
+            Assert.Equal(1, overview.Totals.LinksCreated);
+            Assert.Contains("reports", overview.Capabilities);
+            Assert.False(overview.PreviousPeriod.HasData);
+            Assert.Equal(0m, overview.PreviousPeriod.Revenue);
+            using var syncResponse = await client.PostAsync("/admin/affiliate-networks/accesstrade/sync", null);
+            Assert.Equal(HttpStatusCode.Accepted, syncResponse.StatusCode);
+            var sync = await syncResponse.Content.ReadFromJsonAsync<AffiliateSyncJobResult>();
+            Assert.NotNull(sync);
+            using var duplicateSync = await client.PostAsync("/admin/affiliate-networks/accesstrade/sync", null);
+            Assert.Equal(HttpStatusCode.Conflict, duplicateSync.StatusCode);
             var page = await client.GetFromJsonAsync<NetworkLinkPage>("/admin/affiliate-networks/test-network/links?page=1&pageSize=1");
             Assert.Equal(2, page!.TotalItems);
             Assert.Single(page.Items);
@@ -98,6 +121,48 @@ public sealed class AffiliateNetworkPersistenceTests(SqlServerTestFixture fixtur
             var permission = await db.AdminPermissions.SingleAsync(item => item.Key == AdminPermissions.AffiliateNetworksManage);
             Assert.True(await db.AdminRolePermissions.AnyAsync(item => item.RoleId == adminRole.Id && item.PermissionId == permission.Id));
             Assert.False(await db.AdminRolePermissions.AnyAsync(item => item.RoleId == operatorRole.Id && item.PermissionId == permission.Id));
+
+            var accessTradeId = await db.AffiliatePlatforms.Where(x => x.Code == "accesstrade").Select(x => x.Id).SingleAsync();
+            var reports = new EfAffiliateNetworkRepository(db);
+            var queued = await reports.EnqueueSync("accesstrade", DateTime.UtcNow, TimeSpan.FromSeconds(60), default);
+            Assert.Equal("queued", queued.Status);
+            var duplicate = await Assert.ThrowsAsync<AffiliateNetworkException>(() => reports.EnqueueSync("accesstrade", DateTime.UtcNow, TimeSpan.FromSeconds(60), default));
+            Assert.Equal("affiliate_network.sync_in_progress", duplicate.Code);
+            var claimed = await reports.ClaimNext(DateTime.UtcNow, default);
+            Assert.NotNull(claimed);
+            Assert.Equal(queued.SyncId, claimed!.Id);
+            var reportDate = new DateOnly(2026, 12, 2);
+            await reports.CompleteJob(queued.SyncId, [new(reportDate, 4, 10m, 20m, 30m)], DateTime.UtcNow, default);
+            await reports.CompleteJob(queued.SyncId, [new(reportDate, 5, 11m, 21m, 31m)], DateTime.UtcNow.AddMinutes(1), default);
+            Assert.Equal(1, await db.AffiliateReportDaily.CountAsync(x => x.NetworkId == accessTradeId && x.Date == reportDate));
+            var snapshot = await db.AffiliateReportDaily.SingleAsync(x => x.NetworkId == accessTradeId && x.Date == reportDate);
+            Assert.Equal(5, snapshot.Orders);
+            Assert.Equal(11m, snapshot.RevenuePending);
+            Assert.Equal(21m, snapshot.RevenueApproved);
+            Assert.Equal(31m, snapshot.RevenueRejected);
+            Assert.Equal("succeeded", await db.AffiliateReportSyncJobs.Where(x => x.Id == queued.SyncId).Select(x => x.Status).SingleAsync());
+            db.AffiliateNetworkLinks.Add(new AffiliateNetworkLink(accessTradeId, "campaign", null, "https://shop.test/item", null, null,
+                null, null, null, null, null, null, null, null, null, "success", null, "migration-test",
+                new DateTime(2026, 12, 1, 17, 30, 0, DateTimeKind.Utc)));
+            await db.SaveChangesAsync();
+            var overview = await reports.ReadOverview(accessTradeId, reportDate, reportDate, new DateTime(2026, 12, 1, 17, 0, 0, DateTimeKind.Utc),
+                new DateTime(2026, 12, 2, 17, 0, 0, DateTimeKind.Utc), default);
+            Assert.True(overview.HasReportData);
+            Assert.Equal((1, 5, 32m), overview.Daily[reportDate]);
+            Assert.Equal(1, await reports.CountSuccessfulLinks(accessTradeId, new DateTime(2026, 12, 1, 17, 0, 0, DateTimeKind.Utc),
+                new DateTime(2026, 12, 2, 17, 0, 0, DateTimeKind.Utc), default));
+            var cooldown = await Assert.ThrowsAsync<AffiliateNetworkException>(() => reports.EnqueueSync("accesstrade", DateTime.UtcNow,
+                TimeSpan.FromSeconds(60), default));
+            Assert.Equal("affiliate_network.rate_limited", cooldown.Code);
+            Assert.Empty(await reports.EnqueueScheduled(new HashSet<string>(StringComparer.OrdinalIgnoreCase), DateTime.UtcNow, default));
+            var scheduled = await reports.EnqueueScheduled(new HashSet<string>(["accesstrade"], StringComparer.OrdinalIgnoreCase), DateTime.UtcNow, default);
+            Assert.Single(scheduled);
+            Assert.Empty(await reports.EnqueueScheduled(new HashSet<string>(["accesstrade"], StringComparer.OrdinalIgnoreCase), DateTime.UtcNow, default));
+            var scheduledJob = await reports.ClaimNext(DateTime.UtcNow, default);
+            Assert.NotNull(scheduledJob);
+            await reports.FailJob(scheduledJob!.Id, "affiliate_network.sync_failed", DateTime.UtcNow, default);
+            Assert.Equal("failed", await db.AffiliateReportSyncJobs.Where(x => x.Id == scheduledJob.Id).Select(x => x.Status).SingleAsync());
+            Assert.Null(await reports.ClaimNext(DateTime.UtcNow, default));
         }
         finally
         {

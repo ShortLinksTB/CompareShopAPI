@@ -13,11 +13,143 @@ public sealed class ConfigurationAffiliateCredentialProvider(IConfiguration conf
     public string? GetCredential(string key) => string.IsNullOrWhiteSpace(key) ? null : configuration[key];
 }
 
-public sealed class AccessTradeAdapter(HttpClient client, IAffiliateCredentialProvider credentials) : IAffiliateNetworkAdapter
+public sealed class AccessTradeAdapter(HttpClient client, IAffiliateCredentialProvider credentials) : IAffiliateReportAdapter
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly object ReportGate = new();
+    private static readonly Queue<DateTimeOffset> ReportRequests = new();
+    private static readonly Dictionary<string, (DateTimeOffset ExpiresAt, IReadOnlyList<NetworkReportDay> Rows)> ReportCache = new(StringComparer.Ordinal);
     public string Code => "accesstrade";
-    public AffiliateNetworkCapabilities Capabilities => AffiliateNetworkCapabilities.ListCampaigns | AffiliateNetworkCapabilities.CreateLink;
+    public AffiliateNetworkCapabilities Capabilities => AffiliateNetworkCapabilities.ListCampaigns | AffiliateNetworkCapabilities.CreateLink | AffiliateNetworkCapabilities.Reports;
+
+    public async Task<IReadOnlyList<NetworkReportDay>> GetReportAsync(ReportQuery query, string? credentialKey, CancellationToken ct)
+    {
+        if (query.From > query.To || query.To.DayNumber - query.From.DayNumber > 732)
+            throw new AffiliateNetworkException("affiliate_network.invalid_report_query", 400);
+        var cacheKey = $"{credentialKey}|{query.From:yyyy-MM-dd}|{query.To:yyyy-MM-dd}";
+        lock (ReportGate)
+        {
+            var now = DateTimeOffset.UtcNow;
+            if (ReportCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresAt > now) return cached.Rows;
+            if (ReportCache.Count > 500)
+                foreach (var expired in ReportCache.Where(x => x.Value.ExpiresAt <= now).Select(x => x.Key).ToArray()) ReportCache.Remove(expired);
+        }
+
+        var values = new Dictionary<DateOnly, MutableReportDay>();
+        foreach (var status in new[] { (Code: 0, Name: "pending"), (Code: 1, Name: "approved"), (Code: 2, Name: "rejected") })
+        {
+            var page = 1;
+            var seenOrderIds = new HashSet<string>(StringComparer.Ordinal);
+            const int pageLimit = 300;
+            while (page <= 100)
+            {
+                var from = new DateTimeOffset(query.From.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified), TimeSpan.FromHours(7)).ToUniversalTime();
+                var until = new DateTimeOffset(query.To.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified), TimeSpan.FromHours(7)).ToUniversalTime();
+                var path = $"/v1/order-list?since={Uri.EscapeDataString(from.ToString("O"))}&until={Uri.EscapeDataString(until.ToString("O"))}&page={page}&limit={pageLimit}&status={status.Code}";
+                using var request = NewRequest(HttpMethod.Get, path, credentialKey);
+                using var response = await SendReportRequest(request, ct);
+                using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+                var rows = ReadOrders(document.RootElement);
+                foreach (var order in rows)
+                {
+                    if (!string.IsNullOrWhiteSpace(order.Id) && !seenOrderIds.Add(order.Id))
+                        throw new AffiliateNetworkException("affiliate_network.upstream_invalid_response", 502);
+                    var localDate = DateOnly.FromDateTime(order.Timestamp.ToUniversalTime().AddHours(7).DateTime);
+                    if (localDate < query.From || localDate > query.To) continue;
+                    if (!values.TryGetValue(localDate, out var day)) values.Add(localDate, day = new MutableReportDay());
+                    day.Orders++;
+                    switch (status.Name)
+                    {
+                        case "pending": day.Pending += order.Commission; break;
+                        case "approved": day.Approved += order.Commission; break;
+                        case "rejected": day.Rejected += order.Commission; break;
+                    }
+                }
+                if (rows.Count < pageLimit) break;
+                page++;
+            }
+            if (page > 100) throw new AffiliateNetworkException("affiliate_network.upstream_invalid_response", 502);
+        }
+
+        var result = values.OrderBy(x => x.Key).Select(x => new NetworkReportDay(x.Key, x.Value.Orders, x.Value.Pending, x.Value.Approved, x.Value.Rejected)).ToArray();
+        lock (ReportGate) ReportCache[cacheKey] = (DateTimeOffset.UtcNow.AddMinutes(1), result);
+        return result;
+    }
+
+    private static IReadOnlyList<ParsedOrder> ReadOrders(JsonElement root)
+    {
+        var data = root.TryGetProperty("data", out var wrapped) ? wrapped : root;
+        if (data.ValueKind == JsonValueKind.Object && data.TryGetProperty("items", out var items)) data = items;
+        if (data.ValueKind != JsonValueKind.Array) throw new AffiliateNetworkException("affiliate_network.upstream_invalid_response", 502);
+        return data.EnumerateArray().Select(item =>
+        {
+            var timestamp = ReadDate(item, "sales_time", "created_at", "order_time", "created_time", "date", "updated_at");
+            var commission = ReadDecimal(item, "pub_commission");
+            if (timestamp is null || commission is null)
+                throw new AffiliateNetworkException("affiliate_network.upstream_invalid_response", 502);
+            return new ParsedOrder(ReadString(item, "order_id", "orderId", "id"), timestamp.Value, commission.Value);
+        }).ToArray();
+    }
+
+    private static DateTimeOffset? ReadDate(JsonElement item, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (!item.TryGetProperty(key, out var value) || value.ValueKind != JsonValueKind.String || value.GetString() is not { } raw) continue;
+            if (HasExplicitOffset(raw) && DateTimeOffset.TryParse(raw, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var offsetValue)) return offsetValue;
+            if (DateTime.TryParse(raw, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var localValue))
+            {
+                var local = DateTime.SpecifyKind(localValue, DateTimeKind.Unspecified);
+                return new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(local, VietnamTimeZone));
+            }
+        }
+        return null;
+    }
+
+    private static bool HasExplicitOffset(string value)
+    {
+        var timeSeparator = value.IndexOf('T');
+        return value.EndsWith('Z') || timeSeparator >= 0 && (value.LastIndexOf('+') > timeSeparator || value.LastIndexOf('-') > timeSeparator);
+    }
+
+    private static decimal? ReadDecimal(JsonElement item, string key)
+    {
+        if (!item.TryGetProperty(key, out var value)) return null;
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number)) return number;
+        if (value.ValueKind == JsonValueKind.String && decimal.TryParse(value.GetString(), System.Globalization.NumberStyles.Number,
+            System.Globalization.CultureInfo.InvariantCulture, out number)) return number;
+        return null;
+    }
+
+    private Task<HttpResponseMessage> SendReportRequest(HttpRequestMessage request, CancellationToken ct) =>
+        Send(request, ct, () => AcquireReportPermit(ct));
+
+    private static async Task AcquireReportPermit(CancellationToken ct)
+    {
+        while (true)
+        {
+            TimeSpan delay;
+            lock (ReportGate)
+            {
+                var now = DateTimeOffset.UtcNow;
+                while (ReportRequests.TryPeek(out var oldest) && oldest <= now.AddMinutes(-1)) ReportRequests.Dequeue();
+                if (ReportRequests.Count < 10) { ReportRequests.Enqueue(now); delay = TimeSpan.Zero; }
+                else delay = ReportRequests.Peek().AddMinutes(1) - now;
+            }
+            if (delay <= TimeSpan.Zero) return;
+            await Task.Delay(delay, ct);
+        }
+    }
+
+    private sealed class MutableReportDay { public int Orders; public decimal Pending; public decimal Approved; public decimal Rejected; }
+    private sealed record ParsedOrder(string? Id, DateTimeOffset Timestamp, decimal Commission);
+    private static readonly TimeZoneInfo VietnamTimeZone = ResolveVietnamTimeZone();
+    private static TimeZoneInfo ResolveVietnamTimeZone()
+    {
+        try { return TimeZoneInfo.FindSystemTimeZoneById("Asia/Ho_Chi_Minh"); }
+        catch (TimeZoneNotFoundException) { return TimeZoneInfo.FindSystemTimeZoneById("SE Asia Standard Time"); }
+    }
 
     public async Task<CampaignPage> ListCampaignsAsync(CampaignQuery query, string? credentialKey, CancellationToken ct)
     {
@@ -84,11 +216,12 @@ public sealed class AccessTradeAdapter(HttpClient client, IAffiliateCredentialPr
         return request;
     }
 
-    private async Task<HttpResponseMessage> Send(HttpRequestMessage request, CancellationToken ct)
+    private async Task<HttpResponseMessage> Send(HttpRequestMessage request, CancellationToken ct, Func<Task>? beforeAttempt = null)
     {
         var content = request.Content is null ? null : await request.Content.ReadAsByteArrayAsync(ct);
         for (var attempt = 0; ; attempt++)
         {
+            if (beforeAttempt is not null) await beforeAttempt();
             HttpRequestMessage outgoing = CloneRequest(request, content);
             HttpResponseMessage response;
             try { response = await client.SendAsync(outgoing, HttpCompletionOption.ResponseHeadersRead, ct); }

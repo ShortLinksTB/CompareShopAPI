@@ -186,6 +186,13 @@ public sealed class AccessTradeAdapter(HttpClient client, IAffiliateCredentialPr
         using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
         var root = json.RootElement;
         var payload = root.TryGetProperty("data", out var data) ? data : root;
+        if (payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("success_link", out var successLinks))
+        {
+            if (successLinks.ValueKind != JsonValueKind.Array)
+                return request.Urls.Select(url => new NetworkLinkResult(url, null, null, "error", "affiliate_network.upstream_invalid_response")).ToArray();
+
+            return MapDocumentedLinkResults(request.Urls, successLinks.EnumerateArray().ToArray());
+        }
         if (payload.ValueKind == JsonValueKind.Array)
         {
             var rows = payload.EnumerateArray().ToArray();
@@ -195,6 +202,35 @@ public sealed class AccessTradeAdapter(HttpClient client, IAffiliateCredentialPr
         if (request.Urls.Count == 1) return [ReadLinkResult(request.Urls[0], payload)];
         return request.Urls.Select(url => new NetworkLinkResult(url, null, null, "error", "affiliate_network.upstream_invalid_response")).ToArray();
     }
+
+    private static IReadOnlyList<NetworkLinkResult> MapDocumentedLinkResults(IReadOnlyList<string> urls, IReadOnlyList<JsonElement> successLinks)
+    {
+        var results = new NetworkLinkResult?[urls.Count];
+        var requestsByOrigin = urls.Select((url, index) => (Index: index, Origin: GetUrlOrigin(url)))
+            .Where(x => x.Origin is not null)
+            .GroupBy(x => x.Origin!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(x => x.Key, x => x.Select(y => y.Index).ToArray(), StringComparer.OrdinalIgnoreCase);
+        var successesByOrigin = successLinks.Select(link => (Link: link, Origin: ReadString(link, "url_origin", "urlOrigin") is { } origin ? GetUrlOrigin(origin) : null))
+            .Where(x => x.Origin is not null)
+            .GroupBy(x => x.Origin!, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var group in successesByOrigin)
+        {
+            if (!requestsByOrigin.TryGetValue(group.Key, out var requestIndexes)) continue;
+            var rows = group.Select(x => x.Link).ToArray();
+            // If some URLs from the same origin failed, url_origin cannot tell which
+            // specific URL succeeded. Leave that group unresolved rather than misattribute a link.
+            if (rows.Length != requestIndexes.Length) continue;
+            for (var i = 0; i < rows.Length; i++)
+                results[requestIndexes[i]] = ReadLinkResult(urls[requestIndexes[i]], rows[i]);
+        }
+
+        return urls.Select((url, index) => results[index] ??
+            new NetworkLinkResult(url, null, null, "error", "affiliate_network.upstream_invalid_response")).ToArray();
+    }
+
+    private static string? GetUrlOrigin(string value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri) ? uri.GetLeftPart(UriPartial.Authority) : null;
 
     private static NetworkLinkResult ReadLinkResult(string originalUrl, JsonElement payload)
     {

@@ -186,6 +186,16 @@ public sealed class AccessTradeAdapter(HttpClient client, IAffiliateCredentialPr
         using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
         var root = json.RootElement;
         var payload = root.TryGetProperty("data", out var data) ? data : root;
+        if (payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("success_link", out var successLinks))
+        {
+            if (successLinks.ValueKind != JsonValueKind.Array)
+                return request.Urls.Select(url => new NetworkLinkResult(url, null, null, "error", "affiliate_network.upstream_invalid_response")).ToArray();
+
+            var rows = successLinks.EnumerateArray().ToArray();
+            return request.Urls.Select((url, index) => index < rows.Length
+                ? ReadLinkResult(url, rows[index])
+                : new NetworkLinkResult(url, null, null, "error", "affiliate_network.upstream_invalid_response")).ToArray();
+        }
         if (payload.ValueKind == JsonValueKind.Array)
         {
             var rows = payload.EnumerateArray().ToArray();

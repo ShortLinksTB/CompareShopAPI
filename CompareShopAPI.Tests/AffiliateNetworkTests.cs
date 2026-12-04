@@ -61,6 +61,41 @@ public sealed class AffiliateNetworkTests
     }
 
     [Fact]
+    public async Task AccessTrade_create_link_maps_documented_success_link_envelope()
+    {
+        var handler = new FakeHandler((request, _) =>
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("/v1/product_link/create", request.RequestUri!.AbsolutePath);
+            return Task.FromResult(Json(HttpStatusCode.OK, """
+                {
+                  "data": {
+                    "error_link": [],
+                    "success_link": [{
+                      "aff_link": "https://tracking.dev.accesstrade.me/deep_link/campaign/link?url=https%3A%2F%2Fshop.test%2Fitem",
+                      "first_link": null,
+                      "short_link": "https://shorten.dev.accesstrade.me/abc123",
+                      "url_origin": "https://shop.test/item"
+                    }],
+                    "suspend_url": []
+                  },
+                  "success": true
+                }
+                """));
+        });
+        var adapter = new AccessTradeAdapter(new HttpClient(handler) { BaseAddress = new Uri("https://api.accesstrade.vn") }, new StubCredentialProvider("test-key"));
+
+        var result = await adapter.CreateLinkAsync(new("campaign", ["https://shop.test/item"]), "credential", default);
+
+        var link = Assert.Single(result);
+        Assert.Equal("https://shop.test/item", link.OriginalUrl);
+        Assert.Equal("https://tracking.dev.accesstrade.me/deep_link/campaign/link?url=https%3A%2F%2Fshop.test%2Fitem", link.AffiliateUrl);
+        Assert.Equal("https://shorten.dev.accesstrade.me/abc123", link.ShortUrl);
+        Assert.Equal("success", link.Status);
+        Assert.Null(link.ErrorCode);
+    }
+
+    [Fact]
     public async Task AccessTrade_retries_transient_server_errors_with_bounded_attempts()
     {
         var calls = 0;

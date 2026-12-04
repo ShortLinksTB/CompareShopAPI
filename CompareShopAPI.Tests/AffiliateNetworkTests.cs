@@ -96,6 +96,38 @@ public sealed class AffiliateNetworkTests
     }
 
     [Fact]
+    public async Task AccessTrade_create_link_does_not_assign_a_partial_success_to_the_wrong_url()
+    {
+        var handler = new FakeHandler((_, _) => Task.FromResult(Json(HttpStatusCode.OK, """
+            {
+              "data": {
+                "error_link": [{"url_origin":"https://failed.test"}],
+                "success_link": [{
+                  "aff_link": "https://tracking.test/success",
+                  "short_link": "https://short.test/success",
+                  "url_origin": "https://succeeded.test"
+                }],
+                "suspend_url": []
+              },
+              "success": true
+            }
+            """)));
+        var adapter = new AccessTradeAdapter(new HttpClient(handler) { BaseAddress = new Uri("https://api.accesstrade.vn") }, new StubCredentialProvider("test-key"));
+
+        var result = await adapter.CreateLinkAsync(new("campaign", ["https://failed.test/item", "https://succeeded.test/item"]), "credential", default);
+
+        Assert.Equal(2, result.Count);
+        Assert.Equal("https://failed.test/item", result[0].OriginalUrl);
+        Assert.Equal("error", result[0].Status);
+        Assert.Equal("affiliate_network.upstream_invalid_response", result[0].ErrorCode);
+        Assert.Equal("https://succeeded.test/item", result[1].OriginalUrl);
+        Assert.Equal("https://tracking.test/success", result[1].AffiliateUrl);
+        Assert.Equal("https://short.test/success", result[1].ShortUrl);
+        Assert.Equal("success", result[1].Status);
+        Assert.Null(result[1].ErrorCode);
+    }
+
+    [Fact]
     public async Task AccessTrade_retries_transient_server_errors_with_bounded_attempts()
     {
         var calls = 0;

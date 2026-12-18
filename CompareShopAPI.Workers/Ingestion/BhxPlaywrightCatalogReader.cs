@@ -64,7 +64,7 @@ public sealed class BhxPlaywrightCatalogReader : ISourceCatalogReader
         await context.SetStage(CatalogReadStage.Robots, ct);
         using var robotsClient = robotsClientFactory();
         using var robotsRequest = new HttpRequestMessage(HttpMethod.Get, new Uri(CategoryUri, "/robots.txt"));
-        robotsRequest.Headers.UserAgent.ParseAdd("CompareShopPriceMonitor/1.0 (+https://giamha.online)");
+        robotsRequest.Headers.UserAgent.ParseAdd("CompareShopPriceMonitor/1.0 (+https://compareshop-dev.devivu.fun)");
         using var robotsResponse = await BhxRequestGuard.SendWithRedirectsAsync(robotsClient, robotsRequest, ct);
         if (robotsResponse.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.TooManyRequests)
             throw new SourceAccessBlockedException();

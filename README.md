@@ -31,10 +31,10 @@ Inject `ConnectionStrings__CompareShopDb` with database `CompareShop` on the sha
 
 CORS defaults to an empty allowlist. Dev must inject exactly:
 
-- `Cors__AllowedOrigins__0=https://compareshop-dev.giamha.online`
-- `Cors__AllowedOrigins__1=https://admin-compareshop-dev.giamha.online`
+- `Cors__AllowedOrigins__0=https://compareshop-dev.devivu.fun`
+- `Cors__AllowedOrigins__1=https://admin-compareshop-dev.devivu.fun`
 
-Devops owns Helm chart, Argo application, secrets, TLS and public ingress `https://api-compareshop-dev.giamha.online` in `compareshop-dev`. Use `/health` for liveness and `/health/ready` for readiness. Public DNS/HTTPS, no Cloudflare Access, CORS, admin authorization and Argo Synced/Healthy require runtime verification after review and deployment.
+Devops owns Helm chart, Argo application, secrets, TLS and public ingress `https://api-compareshop-dev.devivu.fun` in `compareshop-dev`. Use `/health` for liveness and `/health/ready` for readiness. Public DNS/HTTPS, no Cloudflare Access, CORS, admin authorization and Argo Synced/Healthy require runtime verification after review and deployment.
 
 Affiliate redirect rate limiting resolves forwarded client addresses only when the immediate socket peer is explicitly trusted. Production startup requires `RateLimiting__AffiliateRedirect__TrustedProxies__0`, `__1`, etc. to contain the exact trusted ingress proxy IPs, ordered as a set (the resolver walks `X-Forwarded-For` right-to-left). Untrusted peers' forwarded headers are ignored. Configure these values from the actual ingress-to-pod network path; do not use broad or guessed ranges. Local development may leave the list empty and will use the socket peer address.
 

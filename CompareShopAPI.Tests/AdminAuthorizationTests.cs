@@ -429,7 +429,7 @@ public sealed class AdminAuthorizationTests(SqlServerTestFixture fixture)
                 await AddUser(db, subject, 1);
             }
 
-            const string allowedOrigin = "https://admin-compareshop-dev.giamha.online";
+            const string allowedOrigin = "https://admin-compareshop-dev.devivu.fun";
             await using var app = new ApiFactory(settings: new()
             {
                 ["ConnectionStrings:CompareShopDb"] = connection,

@@ -319,8 +319,8 @@ public sealed class SkeletonTests
     public async Task Development_exposes_docs_and_exact_CORS_allowlist()
     {
         await using var app = new ApiFactory("Development", new() {
-            ["Cors:AllowedOrigins:0"] = "https://compareshop-dev.giamha.online",
-            ["Cors:AllowedOrigins:1"] = "https://admin-compareshop-dev.giamha.online"
+            ["Cors:AllowedOrigins:0"] = "https://compareshop-dev.devivu.fun",
+            ["Cors:AllowedOrigins:1"] = "https://admin-compareshop-dev.devivu.fun"
         });
         var client = app.CreateClient();
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/docs")).StatusCode);
@@ -345,7 +345,7 @@ public sealed class SkeletonTests
         Assert.True(orderTypes.Contains("null") || orderSchema.TryGetProperty("nullable", out var nullable) && nullable.GetBoolean());
         Assert.False(shopInputSchema.TryGetProperty("required", out var required)
             && required.EnumerateArray().Any(property => property.GetString() == "homeDisplayOrder"));
-        foreach(var origin in new[] {"https://compareshop-dev.giamha.online", "https://admin-compareshop-dev.giamha.online", "https://evil.example"})
+        foreach(var origin in new[] {"https://compareshop-dev.devivu.fun", "https://admin-compareshop-dev.devivu.fun", "https://evil.example"})
         {
             using var request = new HttpRequestMessage(HttpMethod.Options, "/admin/health");
             request.Headers.Add("Origin", origin);
@@ -362,7 +362,7 @@ public sealed class SkeletonTests
         await using var app = new ApiFactory();
         var client = app.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Options, "/health");
-        request.Headers.Add("Origin", "https://compareshop-dev.giamha.online");
+        request.Headers.Add("Origin", "https://compareshop-dev.devivu.fun");
         request.Headers.Add("Access-Control-Request-Method", "GET");
         Assert.False((await client.SendAsync(request)).Headers.Contains("Access-Control-Allow-Origin"));
     }

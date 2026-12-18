@@ -11,7 +11,7 @@ namespace CompareShopAPI.Workers.Ingestion;
 
 public sealed class CellphoneSPlaywrightCatalogReader : ISourceCatalogReader
 {
-    private const string UserAgent = "CompareShopPriceMonitor/1.0 (+https://giamha.online)";
+    private const string UserAgent = "CompareShopPriceMonitor/1.0 (+https://compareshop-dev.devivu.fun)";
     private const float ProductFieldActionTimeoutMs = 8_000;
     private readonly Func<string, HttpClient> robotsClientFactory;
 

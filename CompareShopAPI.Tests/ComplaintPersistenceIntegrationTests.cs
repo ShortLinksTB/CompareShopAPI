@@ -42,13 +42,25 @@ public sealed class ComplaintPersistenceIntegrationTests(SqlServerTestFixture sq
                 Assert.Contains("20261220170000_AddComplaintAcknowledgement", await db.Database.GetAppliedMigrationsAsync());
             }
             var complaint = new ComplaintSubmission("A Person", "person@example.com", "https://example.test/item", "Report body", "policy-1", "digest", DateTime.UtcNow);
+            var oldComplaints = Enumerable.Range(0, 501)
+                .Select(i => new ComplaintSubmission($"Old {i}", $"old{i}@example.com", null, "Old report", "v1", null, DateTime.UtcNow.AddDays(-10).AddMinutes(i)))
+                .ToArray();
             await using (var db = new CompareShopDbContext(options))
             {
                 var repository = new EfComplaintRepository(db);
                 await repository.Add(complaint, default);
+                foreach (var oldComplaint in oldComplaints) await repository.Add(oldComplaint, default);
                 var page = await repository.List(1, 10, ComplaintStatus.New, false, DateTime.UtcNow, null, default);
-                Assert.Equal(2, page.TotalCount);
+                Assert.Equal(503, page.TotalCount);
                 Assert.Contains(page.Items, item => item.Id == complaint.Id);
+                var overduePage1 = await repository.List(1, 250, ComplaintStatus.New, true, DateTime.UtcNow, null, default);
+                var overduePage2 = await repository.List(2, 250, ComplaintStatus.New, true, DateTime.UtcNow, null, default);
+                Assert.Equal(501, overduePage1.TotalCount);
+                Assert.Equal(501, overduePage2.TotalCount);
+                Assert.Equal(250, overduePage1.Items.Count);
+                Assert.Equal(250, overduePage2.Items.Count);
+                Assert.Empty(overduePage1.Items.IntersectBy(overduePage2.Items.Select(x => x.Id), x => x.Id));
+                Assert.All(overduePage1.Items.Concat(overduePage2.Items), item => Assert.Contains(oldComplaints, old => old.Id == item.Id));
                 var detail = await repository.Get(complaint.Id, default);
                 Assert.Equal("Report body", detail!.Content);
                 Assert.Equal("policy-1", detail.ConsentPolicyVersion);

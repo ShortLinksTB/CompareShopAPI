@@ -40,6 +40,31 @@ public sealed class ComplaintServiceTests
     }
 
     [Fact]
+    public async Task Admin_reads_project_overdue_and_late_acknowledgement_using_one_deadline_rule()
+    {
+        var created = new DateTime(2026, 12, 18, 23, 30, 0, DateTimeKind.Utc);
+        var due = new DateTime(2026, 12, 23, 23, 30, 0, DateTimeKind.Utc);
+        var repo = new FakeRepository
+        {
+            Page = new([new(Guid.NewGuid(), created, "New", "name", "a@example.com", null)], 1, 50, 1),
+            Detail = new(Guid.NewGuid(), created, "InProgress", "name", "a@example.com", null, "body", "v1", due.AddSeconds(1))
+        };
+        var clock = new FrozenTimeProvider(due.AddSeconds(1));
+        var service = new ComplaintService(repo, new PermissionReader(true), clock, new HashSet<DateOnly> { new(2026, 12, 22) });
+
+        var list = await service.List("admin", 1, 50, null, true, default);
+        var item = Assert.Single(list.Items);
+        Assert.Equal(due, item.DueAtUtc);
+        Assert.True(item.IsOverdue);
+        Assert.False(item.AcknowledgedLate);
+
+        var detail = await service.Get("admin", repo.Detail.Id, default);
+        Assert.Equal(due, detail!.DueAtUtc);
+        Assert.False(detail.IsOverdue);
+        Assert.True(detail.AcknowledgedLate);
+    }
+
+    [Fact]
     public async Task Submit_trims_and_persists_valid_complaint_without_echoing_personal_data()
     {
         var repo = new FakeRepository();
@@ -102,11 +127,18 @@ public sealed class ComplaintServiceTests
     }
     private sealed class FakeRepository : IComplaintRepository
     {
+        public ComplaintPage Page { get; init; } = new([], 1, 50, 0);
+        public ComplaintDetail? Detail { get; init; }
         public ComplaintSubmission? Added { get; private set; }
         public Task Add(ComplaintSubmission complaint, CancellationToken ct) { Added = complaint; return Task.CompletedTask; }
-        public Task<ComplaintPage> List(int page, int pageSize, ComplaintStatus? status, bool overdue, DateTime nowUtc, IReadOnlySet<DateOnly>? holidays, CancellationToken ct) => Task.FromResult(new ComplaintPage([], page, pageSize, 0));
-        public Task<ComplaintDetail?> Get(Guid id, CancellationToken ct) => Task.FromResult<ComplaintDetail?>(null);
+        public Task<ComplaintPage> List(int page, int pageSize, ComplaintStatus? status, bool overdue, DateTime nowUtc, IReadOnlySet<DateOnly>? holidays, CancellationToken ct) => Task.FromResult(Page);
+        public Task<ComplaintDetail?> Get(Guid id, CancellationToken ct) => Task.FromResult(Detail);
         public Task<ComplaintDetail?> Acknowledge(Guid id, DateTime nowUtc, string subject, CancellationToken ct) => Task.FromResult<ComplaintDetail?>(null);
         public Task<ComplaintDetail?> ChangeStatus(Guid id, ComplaintStatus status, CancellationToken ct) => Task.FromResult<ComplaintDetail?>(null);
+    }
+
+    private sealed class FrozenTimeProvider(DateTime nowUtc) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc));
     }
 }

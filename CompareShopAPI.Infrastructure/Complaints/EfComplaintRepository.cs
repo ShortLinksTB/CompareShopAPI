@@ -17,11 +17,37 @@ public sealed class EfComplaintRepository(CompareShopDbContext db) : IComplaintR
         var query = db.ComplaintSubmissions.AsNoTracking().Where(x => status == null || x.Status == status);
         if (overdue)
         {
-            var candidates = await query.OrderByDescending(x => x.CreatedAtUtc).ThenBy(x => x.Id)
-                .Select(x => new ComplaintListItem(x.Id, x.CreatedAtUtc, x.Status.ToString(), x.FullName, x.Email, x.RelatedUrl, x.AcknowledgedAtUtc)).ToListAsync(ct);
-            var filtered = candidates.Where(x => x.AcknowledgedAtUtc is null && nowUtc > ComplaintDeadlineCalculator.Calculate(x.CreatedAtUtc, holidays)).ToArray();
-            var filteredPage = filtered.Skip((page - 1) * pageSize).Take(pageSize).ToArray();
-            return new(filteredPage, page, pageSize, filtered.Length);
+            var candidatesQuery = query.Where(x => x.AcknowledgedAtUtc == null);
+            var offset = ((long)page - 1) * pageSize;
+            var pageCandidates = new List<(Guid Id, DateTime CreatedAtUtc, string Status)>();
+            var overdueTotal = 0;
+            DateTime? cursorCreatedAt = null;
+            Guid cursorId = default;
+            while (true)
+            {
+                var batchQuery = candidatesQuery;
+                if (cursorCreatedAt is { } createdAt)
+                    batchQuery = batchQuery.Where(x => x.CreatedAtUtc < createdAt || x.CreatedAtUtc == createdAt && x.Id.CompareTo(cursorId) > 0);
+                var batch = await batchQuery.OrderByDescending(x => x.CreatedAtUtc).ThenBy(x => x.Id)
+                    .Take(500).Select(x => new { x.Id, x.CreatedAtUtc, x.Status }).ToListAsync(ct);
+                foreach (var candidate in batch)
+                {
+                    if (nowUtc <= ComplaintDeadlineCalculator.Calculate(candidate.CreatedAtUtc, holidays)) continue;
+                    if (overdueTotal >= offset && overdueTotal < offset + pageSize)
+                        pageCandidates.Add((candidate.Id, candidate.CreatedAtUtc, candidate.Status.ToString()));
+                    overdueTotal++;
+                }
+                if (batch.Count < 500) break;
+                var last = batch[^1];
+                cursorCreatedAt = last.CreatedAtUtc;
+                cursorId = last.Id;
+            }
+
+            var ids = pageCandidates.Select(x => x.Id).ToArray();
+            var pageRows = await db.ComplaintSubmissions.AsNoTracking().Where(x => ids.Contains(x.Id))
+                .Select(x => new ComplaintListItem(x.Id, x.CreatedAtUtc, x.Status.ToString(), x.FullName, x.Email, x.RelatedUrl, x.AcknowledgedAtUtc))
+                .ToDictionaryAsync(x => x.Id, ct);
+            return new(pageCandidates.Where(x => pageRows.ContainsKey(x.Id)).Select(x => pageRows[x.Id]).ToArray(), page, pageSize, overdueTotal);
         }
         var total = await query.CountAsync(ct);
         var rows = await query.OrderByDescending(x => x.CreatedAtUtc).ThenBy(x => x.Id)

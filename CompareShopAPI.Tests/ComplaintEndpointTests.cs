@@ -70,13 +70,31 @@ public sealed class ComplaintEndpointTests
             Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
+    [Fact]
+    public async Task Admin_mutation_endpoints_enforce_auth_not_found_and_conflict_contracts()
+    {
+        var id = Guid.NewGuid();
+        await using (var app = await CreateApp(permission: false))
+        using (var response = await app.GetTestClient().PostAsync($"/admin/complaints/{id}/acknowledge", null))
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        await using (var app = await CreateApp(subject: null))
+        using (var response = await app.GetTestClient().PutAsJsonAsync($"/admin/complaints/{id}/status", new { status = "Closed" }))
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        await using (var app = await CreateApp())
+        using (var response = await app.GetTestClient().PostAsync($"/admin/complaints/{id}/acknowledge", null))
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        await using (var app = await CreateApp(conflict: true))
+        using (var response = await app.GetTestClient().PutAsJsonAsync($"/admin/complaints/{id}/status", new { status = "Responded" }))
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+    }
+
     private static ComplaintSubmissionInput ValidInput() => new("Person", "person@example.com", null, "Details", true, "v1", "");
 
-    private static async Task<WebApplication> CreateApp(bool permission = true, string? subject = "admin", bool hasDigest = true, int? retryAfter = null)
+    private static async Task<WebApplication> CreateApp(bool permission = true, string? subject = "admin", bool hasDigest = true, int? retryAfter = null, bool conflict = false)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
-        builder.Services.AddSingleton<IComplaintRepository, FakeRepository>();
+        builder.Services.AddSingleton<IComplaintRepository>(new FakeRepository(conflict));
         builder.Services.AddSingleton<IAdminPermissionReader>(new FakePermissionReader(permission));
         builder.Services.AddSingleton<IComplaintRateLimiter>(new FakeRateLimiter(retryAfter));
         builder.Services.AddSingleton<IClientIpResolver>(new FakeIpResolver());
@@ -95,11 +113,13 @@ public sealed class ComplaintEndpointTests
         return app;
     }
 
-    private sealed class FakeRepository : IComplaintRepository
+    private sealed class FakeRepository(bool conflict = false) : IComplaintRepository
     {
         public Task Add(ComplaintSubmission complaint, CancellationToken ct) => Task.CompletedTask;
-        public Task<ComplaintPage> List(int page, int pageSize, ComplaintStatus? status, CancellationToken ct) => Task.FromResult(new ComplaintPage([], page, pageSize, 0));
+        public Task<ComplaintPage> List(int page, int pageSize, ComplaintStatus? status, bool overdue, DateTime nowUtc, IReadOnlySet<DateOnly>? holidays, CancellationToken ct) => Task.FromResult(new ComplaintPage([], page, pageSize, 0));
         public Task<ComplaintDetail?> Get(Guid id, CancellationToken ct) => Task.FromResult<ComplaintDetail?>(null);
+        public Task<ComplaintDetail?> Acknowledge(Guid id, DateTime nowUtc, string subject, CancellationToken ct) => Task.FromResult<ComplaintDetail?>(null);
+        public Task<ComplaintDetail?> ChangeStatus(Guid id, ComplaintStatus status, CancellationToken ct) => conflict ? throw new ComplaintStatusConflictException() : Task.FromResult<ComplaintDetail?>(null);
     }
     private sealed class FakePermissionReader(bool allowed) : IAdminPermissionReader
     {

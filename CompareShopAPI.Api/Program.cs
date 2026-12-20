@@ -46,7 +46,12 @@ builder.Services.AddScoped<IHomeShowcaseStore, EfHomeShowcaseStore>();
 builder.Services.AddScoped<IHomeShowcaseAudit, EfHomeShowcaseAudit>();
 builder.Services.AddScoped<HomeShowcaseService>();
 builder.Services.AddScoped<IComplaintRepository, EfComplaintRepository>();
-builder.Services.AddScoped<ComplaintService>();
+var complaintHolidayDates = (builder.Configuration.GetSection("Complaints:HolidayDates").Get<string[]>() ?? [])
+    .Select(value => DateOnly.ParseExact(value, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture))
+    .ToHashSet();
+builder.Services.AddScoped(services => new ComplaintService(
+    services.GetRequiredService<IComplaintRepository>(), services.GetRequiredService<IAdminPermissionReader>(),
+    services.GetRequiredService<TimeProvider>(), complaintHolidayDates));
 builder.Services.AddOptions<ComplaintRateLimitOptions>()
     .Bind(builder.Configuration.GetSection("RateLimiting:Complaints"))
     .Validate(options => options.IsValid, "Complaint rate limit settings must be positive.")

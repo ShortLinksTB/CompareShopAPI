@@ -122,6 +122,7 @@ public sealed class CompareShopDbContext(DbContextOptions<CompareShopDbContext> 
         model.Entity<HomeShowcasePreviewToken>().HasIndex(x => new { x.ActorSubject, x.CreatedAtUtc });
         model.Entity<ComplaintSubmission>().HasKey(x => x.Id);
         model.Entity<ComplaintSubmission>().Property(x => x.Status).HasConversion<string>().HasMaxLength(20).IsRequired();
+        model.Entity<ComplaintSubmission>().Property(x => x.AcknowledgedBySubject).HasMaxLength(200);
         model.Entity<ComplaintSubmission>().Property(x => x.FullName).HasMaxLength(200).IsRequired();
         model.Entity<ComplaintSubmission>().Property(x => x.Email).HasMaxLength(254).IsRequired();
         model.Entity<ComplaintSubmission>().Property(x => x.RelatedUrl).HasMaxLength(2048);

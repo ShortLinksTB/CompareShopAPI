@@ -38,15 +38,25 @@ public static class ComplaintEndpoints
 
     public static RouteGroupBuilder MapAdminComplaintEndpoints(this RouteGroupBuilder admin)
     {
-        admin.MapGet("/complaints", async (HttpContext context, int? page, int? pageSize, string? status, ComplaintService service, CancellationToken ct) =>
+        admin.MapGet("/complaints", async (HttpContext context, int? page, int? pageSize, string? status, bool? overdue, ComplaintService service, CancellationToken ct) =>
         {
             context.Response.Headers.CacheControl = "no-store";
-            return await Run(() => service.List(Subject(context), page ?? 1, pageSize ?? 50, status, ct));
+            return await Run(() => service.List(Subject(context), page ?? 1, pageSize ?? 50, status, overdue == true, ct));
         });
         admin.MapGet("/complaints/{id:guid}", async (HttpContext context, Guid id, ComplaintService service, CancellationToken ct) =>
         {
             context.Response.Headers.CacheControl = "no-store";
             return await Run(async () => (object?)await service.Get(Subject(context), id, ct) ?? throw new KeyNotFoundException());
+        });
+        admin.MapPost("/complaints/{id:guid}/acknowledge", async (HttpContext context, Guid id, ComplaintService service, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return await Run(async () => (object?)await service.Acknowledge(Subject(context), id, ct) ?? throw new KeyNotFoundException());
+        });
+        admin.MapPut("/complaints/{id:guid}/status", async (HttpContext context, Guid id, ComplaintStatusInput input, ComplaintService service, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return await Run(async () => (object?)await service.ChangeStatus(Subject(context), id, input.Status, ct) ?? throw new KeyNotFoundException());
         });
         return admin;
     }
@@ -59,5 +69,8 @@ public static class ComplaintEndpoints
         catch (ComplaintForbiddenException) { return Results.Problem(statusCode: 403, title: "Permission is required."); }
         catch (ArgumentException ex) { return Results.ValidationProblem(new Dictionary<string, string[]> { [ex.ParamName ?? "query"] = ["The query is invalid."] }); }
         catch (KeyNotFoundException) { return Results.Problem(statusCode: 404, title: "Complaint was not found."); }
+        catch (ComplaintStatusConflictException) { return Results.Problem(statusCode: 409, title: "Complaint status transition is not allowed."); }
     }
 }
+
+public sealed record ComplaintStatusInput(string? Status);

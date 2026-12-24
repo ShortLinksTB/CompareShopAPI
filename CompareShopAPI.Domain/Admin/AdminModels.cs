@@ -76,7 +76,8 @@ public sealed class AdminFeatureFlag
 
 public sealed class AdminSetting
 {
-    private static readonly HashSet<string> SupportedKeys = ["price_alert_default_threshold", "offers_display_count"];
+    private const string FooterContactEmailKey = "footer_contact_email";
+    private static readonly HashSet<string> SupportedKeys = ["price_alert_default_threshold", "offers_display_count", FooterContactEmailKey];
 
     private AdminSetting() { }
 
@@ -101,10 +102,31 @@ public sealed class AdminSetting
 
     private static string ValidateValue(string key, string? value)
     {
+        if (key == FooterContactEmailKey)
+        {
+            if (value is null || value.Length > 254 || value.Any(char.IsWhiteSpace) || value.Any(char.IsControl)
+                || (value.Length > 0 && !IsSingleEmailAddress(value)))
+                throw new ArgumentException("Invalid value for footer_contact_email.", nameof(value));
+            return value;
+        }
+
         if (!SupportedKeys.Contains(key) || !int.TryParse(value, out var number)
             || (key == "price_alert_default_threshold" ? number <= 0 : number is < 1 or > 50))
             throw new ArgumentException($"Invalid value for {key}.", nameof(value));
         return number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static bool IsSingleEmailAddress(string value)
+    {
+        var at = value.IndexOf('@');
+        if (at <= 0 || at != value.LastIndexOf('@') || at == value.Length - 1) return false;
+        var local = value[..at];
+        var domain = value[(at + 1)..];
+        if (local.Length > 64 || local[0] == '.' || local[^1] == '.' || local.Contains("..", StringComparison.Ordinal)) return false;
+        if (local.Any(c => !(char.IsAsciiLetterOrDigit(c) || ".!#$%&'*+/=?^_`{|}~-".Contains(c, StringComparison.Ordinal)))) return false;
+        var labels = domain.Split('.');
+        return labels.Length >= 2 && labels.All(label => label.Length is > 0 and <= 63 && label[0] != '-' && label[^1] != '-'
+            && label.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'));
     }
 }
 

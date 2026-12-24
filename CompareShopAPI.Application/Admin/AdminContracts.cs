@@ -560,6 +560,12 @@ public sealed class AdminService(IAdminData data, IReadOnlySet<string>? bootstra
         return (await data.SaveFeatureFlag(featureFlag.Key, new(featureFlag.Enabled, featureFlag.Description), t), before, featureFlag);
     }, ct);
     public async Task<IReadOnlyList<AdminSetting>> Settings(string? s, CancellationToken ct) { await Authorize(s, AdminPermissions.SettingsManage, ct); return await data.Settings(ct); }
+    public async Task<string?> PublicFooterContactEmail(CancellationToken ct)
+    {
+        var settings = await data.Settings(ct);
+        var value = settings.FirstOrDefault(setting => setting.Key == "footer_contact_email")?.Value;
+        return string.IsNullOrEmpty(value) ? null : value;
+    }
     public async Task<IReadOnlyList<AdminSetting>> SaveSettings(string? s, IReadOnlyDictionary<string, string>? settings, CancellationToken ct)
     {
         var actor = await Authorize(s, AdminPermissions.SettingsManage, ct);

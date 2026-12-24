@@ -217,6 +217,13 @@ public sealed class AdminAuthorizationTests(SqlServerTestFixture fixture)
             new Dictionary<string, string> { ["unknown"] = "1" }));
         Assert.Throws<ArgumentException>(() => CompareShopAPI.Domain.Admin.AdminSetting.ValidateUpdates(
             new Dictionary<string, string> { ["offers_display_count"] = "51" }));
+        Assert.Equal("contact@example.com", CompareShopAPI.Domain.Admin.AdminSetting.ValidateUpdates(
+            new Dictionary<string, string> { ["footer_contact_email"] = "contact@example.com" })["footer_contact_email"]);
+        Assert.Equal(string.Empty, CompareShopAPI.Domain.Admin.AdminSetting.ValidateUpdates(
+            new Dictionary<string, string> { ["footer_contact_email"] = string.Empty })["footer_contact_email"]);
+        foreach (var invalidEmail in new[] { "contactexample.com", "one@example.com,two@example.com", new string('a', 247) + "@example.com", "a @example.com", "a\n@example.com" })
+            Assert.Throws<ArgumentException>(() => CompareShopAPI.Domain.Admin.AdminSetting.ValidateUpdates(
+                new Dictionary<string, string> { ["footer_contact_email"] = invalidEmail }));
 
         var flag = new CompareShopAPI.Domain.Admin.AdminFeatureFlag(" admin-ui ", true, "  enabled  ");
         Assert.Equal("admin-ui", flag.Key);
@@ -614,8 +621,11 @@ public sealed class AdminAuthorizationTests(SqlServerTestFixture fixture)
             Assert.Equal(new[] { "Operator" }, await service.ReplaceRoles(subject, targetUserId, [2], default));
             await service.SaveFeatureFlag(subject, "admin-ui", new(true, "enabled for tests"), default);
             Assert.True((await service.FeatureFlags(subject, default)).Single().Enabled);
-            var settings = await service.SaveSettings(subject, new Dictionary<string, string> { ["price_alert_default_threshold"] = "1000", ["offers_display_count"] = "8" }, default);
-            Assert.Equal(2, settings.Count); Assert.Equal(2, (await service.Settings(subject, default)).Count);
+            var settings = await service.SaveSettings(subject, new Dictionary<string, string> { ["price_alert_default_threshold"] = "1000", ["offers_display_count"] = "8", ["footer_contact_email"] = "contact@example.com" }, default);
+            Assert.Equal(3, settings.Count); Assert.Equal(3, (await service.Settings(subject, default)).Count);
+            Assert.Equal("contact@example.com", await service.PublicFooterContactEmail(default));
+            await service.SaveSettings(subject, new Dictionary<string, string> { ["footer_contact_email"] = string.Empty }, default);
+            Assert.Null(await service.PublicFooterContactEmail(default));
             Assert.True((await service.AuditLogs(subject, 1, 100, default)).TotalItems >= 10);
 
             await service.DeleteProduct(subject, product.Id, default);

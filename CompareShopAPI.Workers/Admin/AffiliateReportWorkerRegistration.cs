@@ -3,6 +3,7 @@ using CompareShopAPI.Infrastructure.Admin;
 using CompareShopAPI.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using CompareShopAPI.Workers.Retention;
 
 namespace CompareShopAPI.Workers.Admin;
 
@@ -23,6 +24,7 @@ public static class AffiliateReportWorkerRegistration
         services.AddScoped<IAffiliateNetworkAdapterRegistry, AffiliateNetworkAdapterRegistry>();
         services.AddScoped<AffiliateReportSyncProcessor>();
         services.AddHostedService<AffiliateReportSyncWorker>();
+        services.AddAffiliateDataRetentionWorker();
         return services;
     }
 }

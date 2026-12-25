@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Data;
 using CompareShopAPI.Application.Files;
 using DomainAdminFeatureFlag = CompareShopAPI.Domain.Admin.AdminFeatureFlag;
 using DomainAdminSetting = CompareShopAPI.Domain.Admin.AdminSetting;
@@ -26,6 +27,7 @@ public static class AdminPermissions
 }
 
 public sealed record AdminCategory(int Id, string Slug, string Name, bool IsActive, int? ParentCategoryId, int? CountryId = 0, string? CountryCode = null, string? CountryName = null);
+public sealed record CategoryDeleteResult(bool Deleted, int ChildCategoryCount, int ProductCount);
 public sealed record CategoryImportRow(int? Id, string Slug, string Name, string? ParentSlug, JsonElement SortOrder = default);
 public sealed record CategoryImportJson(int SchemaVersion, DateTimeOffset? ExportedAt, IReadOnlyList<CategoryImportRow>? Categories);
 public sealed record CategoryImportStoredCategory(int Id, string Slug, string Name, bool IsActive, int? ParentCategoryId, string? ParentSlug, int SortOrder, int ProductCount);
@@ -128,7 +130,7 @@ public interface IAdminData
     Task<Page<AdminCategory>> Categories(int countryId, int page, int pageSize, CancellationToken ct);
     Task<AdminCategory?> Category(int id, CancellationToken ct);
     Task<AdminCategory> SaveCategory(int? id, CategoryInput input, CancellationToken ct);
-    Task<bool> DeleteCategory(int id, CancellationToken ct);
+    Task<CategoryDeleteResult> DeleteCategory(int id, CancellationToken ct);
     Task<IReadOnlyList<CategoryImportStoredCategory>> CategoryImportSnapshot(CancellationToken ct);
     Task ApplyCategoryImport(IReadOnlyList<CategoryImportRow> rows, IReadOnlyList<int> deletedCategoryIds, CancellationToken ct);
     Task<Page<AdminShop>> Shops(int page, int pageSize, CancellationToken ct);
@@ -176,7 +178,7 @@ public interface IAdminData
     Task<AdminFeatureFlag> SaveFeatureFlag(string key, FeatureFlagInput input, CancellationToken ct);
     Task<IReadOnlyList<AdminSetting>> Settings(CancellationToken ct);
     Task<IReadOnlyList<AdminSetting>?> SaveSettings(IReadOnlyDictionary<string, string> settings, CancellationToken ct);
-    Task<T> ExecuteAudited<T>(string actor, string action, string resourceType, string? resourceId, Func<CancellationToken, Task<(T? Result, object? Before, object? After)>> operation, CancellationToken ct);
+    Task<T> ExecuteAudited<T>(string actor, string action, string resourceType, string? resourceId, Func<CancellationToken, Task<(T? Result, object? Before, object? After)>> operation, CancellationToken ct, IsolationLevel isolationLevel = IsolationLevel.ReadCommitted);
 }
 
 public interface IAdminPermissionReader { Task<bool> HasPermission(string subject, string permission, CancellationToken ct); }
@@ -185,6 +187,11 @@ public sealed class AdminForbiddenException() : Exception("The caller does not h
 public sealed class AdminUnauthorizedException() : Exception("A validated subject is required.");
 public sealed class AdminBootstrapCompletedException() : Exception("The first admin has already been provisioned.");
 public sealed class ProductDeleteConflictException() : Exception("The product has linked records and cannot be deleted.");
+public sealed class CategoryDeleteConflictException(int childCategoryCount, int productCount) : Exception($"The category has {childCategoryCount} child categor{(childCategoryCount == 1 ? "y" : "ies")} and {productCount} linked product{(productCount == 1 ? string.Empty : "s")} and cannot be deleted.")
+{
+    public int ChildCategoryCount { get; } = childCategoryCount;
+    public int ProductCount { get; } = productCount;
+}
 public sealed class ProductImageFilesUnavailableException() : Exception("Files metadata is unavailable.");
 public sealed class ProductImageValidationException(string message) : Exception(message);
 public sealed class AdminOfferImportConflictException() : Exception("The source item is already mapped to another product.");
@@ -233,7 +240,20 @@ public sealed class AdminService(IAdminData data, IReadOnlySet<string>? bootstra
         if (before.CountryId != i.CountryId) await RequireActiveCountry(i.CountryId, t);
         return (await data.SaveCategory(id, Validate(i), t), before, i);
     }, ct);
-    public async Task DeleteCategory(string? s, int id, CancellationToken ct) { var actor = await Authorize(s, AdminPermissions.CategoriesDelete, ct); await data.ExecuteAudited<bool>(actor, "delete", "category", id.ToString(), async t => { var old = await data.Category(id, t); if (old is null || !await data.DeleteCategory(id, t)) throw new KeyNotFoundException(); return (true, old, null); }, ct); }
+    public async Task DeleteCategory(string? s, int id, CancellationToken ct)
+    {
+        var actor = await Authorize(s, AdminPermissions.CategoriesDelete, ct);
+        await data.ExecuteAudited<bool>(actor, "delete", "category", id.ToString(), async t =>
+        {
+            var old = await data.Category(id, t);
+            if (old is null) throw new KeyNotFoundException();
+            var result = await data.DeleteCategory(id, t);
+            if (result.ChildCategoryCount != 0 || result.ProductCount != 0)
+                throw new CategoryDeleteConflictException(result.ChildCategoryCount, result.ProductCount);
+            if (!result.Deleted) throw new KeyNotFoundException();
+            return (true, old, null);
+        }, ct, IsolationLevel.Serializable);
+    }
 
     public async Task<Page<AdminShop>> Shops(string? subject, int page, int size, CancellationToken ct) { await Authorize(subject, AdminPermissions.ShopsRead, ct); ValidatePage(page, size); return await data.Shops(page, size, ct); }
     public async Task<AdminShop?> Shop(string? subject, int id, CancellationToken ct) { await Authorize(subject, AdminPermissions.ShopsRead, ct); return await data.Shop(id, ct); }

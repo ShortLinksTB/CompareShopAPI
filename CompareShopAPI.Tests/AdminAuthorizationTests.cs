@@ -18,6 +18,82 @@ namespace CompareShopAPI.Tests;
 public sealed class AdminAuthorizationTests(SqlServerTestFixture fixture)
 {
     [Fact]
+    public async Task Social_setting_at_2048_characters_persists_in_sql_server()
+    {
+        var connection = new SqlConnectionStringBuilder(fixture.ConnectionString) { InitialCatalog = $"SocialSetting_{Guid.NewGuid():N}" }.ConnectionString;
+        var options = new DbContextOptionsBuilder<CompareShopDbContext>().UseSqlServer(connection).Options;
+        var value = "https://facebook.com/" + new string('a', 2027);
+        try
+        {
+            await using (var db = new CompareShopDbContext(options))
+            {
+                await MigrationTestHelpers.MigrateToLatestAsync(db);
+                db.AdminSettings.Add(new CompareShopAPI.Domain.Admin.AdminSetting("footer_social_facebook", value));
+                await db.SaveChangesAsync();
+            }
+            await using var verify = new CompareShopDbContext(options);
+            Assert.Equal(value, (await verify.AdminSettings.SingleAsync()).Value);
+        }
+        finally
+        {
+            await using var cleanup = new CompareShopDbContext(options);
+            await cleanup.Database.EnsureDeletedAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Social_settings_endpoint_keeps_settings_manage_authorization_and_rejects_invalid_urls()
+    {
+        var connection = new SqlConnectionStringBuilder(fixture.ConnectionString) { InitialCatalog = $"SocialSettingsApi_{Guid.NewGuid():N}" }.ConnectionString;
+        var options = new DbContextOptionsBuilder<CompareShopDbContext>().UseSqlServer(connection).Options;
+        var actor = $"social-admin-{Guid.NewGuid():N}";
+        var viewer = $"social-viewer-{Guid.NewGuid():N}";
+        try
+        {
+            await using (var db = new CompareShopDbContext(options))
+            {
+                await MigrationTestHelpers.MigrateToLatestAsync(db);
+                var actorUser = new User(actor, DateTime.UtcNow);
+                var viewerUser = new User(viewer, DateTime.UtcNow);
+                db.Users.AddRange(actorUser, viewerUser);
+                await db.SaveChangesAsync();
+                db.AdminUserRoles.AddRange(
+                    new AdminUserRole { UserId = actorUser.Id, RoleId = 1 },
+                    new AdminUserRole { UserId = viewerUser.Id, RoleId = 4 });
+                await db.SaveChangesAsync();
+            }
+
+            await using var app = new ApiFactory(settings: new Dictionary<string, string?> { ["ConnectionStrings:CompareShopDb"] = connection }, signing: true);
+            using var client = app.CreateClient();
+            Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/admin/settings")).StatusCode);
+            var roles = "{\"compareshop-admin-ui\":{\"roles\":[\"admin\"]}}";
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", ApiFactory.Token(roles, subject: viewer));
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/admin/settings")).StatusCode);
+
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", ApiFactory.Token(roles, subject: actor));
+            using var invalid = await client.PatchAsJsonAsync("/admin/settings", new Dictionary<string, string> { ["footer_social_instagram"] = "https://facebook.com/wrong-network" });
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+            using var saved = await client.PatchAsJsonAsync("/admin/settings", new Dictionary<string, string>
+            {
+                ["footer_social_facebook"] = "https://www.facebook.com/brand",
+                ["footer_social_instagram"] = "https://instagram.com/brand",
+                ["footer_social_linkedin"] = "https://lnkd.in/brand"
+            });
+            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+            using var read = await client.GetAsync("/admin/settings");
+            using var document = System.Text.Json.JsonDocument.Parse(await read.Content.ReadAsStringAsync());
+            Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+            Assert.Equal("https://instagram.com/brand", document.RootElement.EnumerateArray()
+                .Single(item => item.GetProperty("key").GetString() == "footer_social_instagram").GetProperty("value").GetString());
+        }
+        finally
+        {
+            await using var cleanup = new CompareShopDbContext(options);
+            await cleanup.Database.EnsureDeletedAsync();
+        }
+    }
+
+    [Fact]
     public async Task CategoryUpdateRetainsUnchangedInactiveCountryButRejectsChangedInactiveCountry()
     {
         var connection = new SqlConnectionStringBuilder(fixture.ConnectionString) { InitialCatalog = $"InactiveCategoryCountry_{Guid.NewGuid():N}" }.ConnectionString;
@@ -221,6 +297,43 @@ public sealed class AdminAuthorizationTests(SqlServerTestFixture fixture)
             new Dictionary<string, string> { ["footer_contact_email"] = "contact@example.com" })["footer_contact_email"]);
         Assert.Equal(string.Empty, CompareShopAPI.Domain.Admin.AdminSetting.ValidateUpdates(
             new Dictionary<string, string> { ["footer_contact_email"] = string.Empty })["footer_contact_email"]);
+        var socialLinks = new Dictionary<string, string>
+        {
+            ["footer_social_facebook"] = "https://www.facebook.com/example",
+            ["footer_social_instagram"] = "https://sub.instagram.com/example",
+            ["footer_social_linkedin"] = "https://lnkd.in/example"
+        };
+        Assert.Equal(socialLinks, CompareShopAPI.Domain.Admin.AdminSetting.ValidateUpdates(socialLinks));
+        foreach (var key in socialLinks.Keys)
+            Assert.Equal(string.Empty, CompareShopAPI.Domain.Admin.AdminSetting.ValidateUpdates(new Dictionary<string, string> { [key] = string.Empty })[key]);
+        var socialDomains = new Dictionary<string, string>
+        {
+            ["footer_social_facebook"] = "facebook.com",
+            ["footer_social_instagram"] = "instagram.com",
+            ["footer_social_linkedin"] = "linkedin.com"
+        };
+        foreach (var (key, domain) in socialDomains)
+        {
+            var prefix = $"https://{domain}/";
+            Assert.Equal(2048, CompareShopAPI.Domain.Admin.AdminSetting.ValidateUpdates(new Dictionary<string, string> { [key] = prefix + new string('a', 2048 - prefix.Length) })[key].Length);
+            var wrongNetwork = key == "footer_social_facebook" ? "instagram.com" : "facebook.com";
+            var invalidValues = new[]
+            {
+                $"http://{domain}/example", "javascript:alert(1)", "https://", $"https://user:password@{domain}/example",
+                $"https://{domain}.evil.example/example", $"https://{wrongNetwork}/example", $"https://www.{domain}/a b",
+                prefix + new string('a', 2049 - prefix.Length)
+            };
+            foreach (var value in invalidValues)
+                Assert.Throws<ArgumentException>(() => CompareShopAPI.Domain.Admin.AdminSetting.ValidateUpdates(new Dictionary<string, string> { [key] = value }));
+            Assert.Equal($"https://www.{domain}/example",
+                CompareShopAPI.Domain.Admin.AdminSetting.ValidateUpdates(new Dictionary<string, string> { [key] = $"https://www.{domain}/example" })[key]);
+        }
+        Assert.Equal("https://fb.com/brand", CompareShopAPI.Domain.Admin.AdminSetting.ValidateUpdates(
+            new Dictionary<string, string> { ["footer_social_facebook"] = "https://fb.com/brand" })["footer_social_facebook"]);
+        Assert.Equal("https://fb.me/brand", CompareShopAPI.Domain.Admin.AdminSetting.ValidateUpdates(
+            new Dictionary<string, string> { ["footer_social_facebook"] = "https://fb.me/brand" })["footer_social_facebook"]);
+        Assert.Equal("https://lnkd.in/brand", CompareShopAPI.Domain.Admin.AdminSetting.ValidateUpdates(
+            new Dictionary<string, string> { ["footer_social_linkedin"] = "https://lnkd.in/brand" })["footer_social_linkedin"]);
         foreach (var invalidEmail in new[] { "contactexample.com", "one@example.com,two@example.com", new string('a', 247) + "@example.com", "a @example.com", "a\n@example.com" })
             Assert.Throws<ArgumentException>(() => CompareShopAPI.Domain.Admin.AdminSetting.ValidateUpdates(
                 new Dictionary<string, string> { ["footer_contact_email"] = invalidEmail }));

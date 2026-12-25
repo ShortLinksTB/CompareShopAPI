@@ -10,7 +10,8 @@ public static class SiteConfigEndpoints
         {
             context.Response.Headers.CacheControl = "public, max-age=60";
             var email = await service.PublicFooterContactEmail(ct);
-            return Results.Ok(new { footerContactEmail = email });
+            var socialLinks = await service.PublicFooterSocialLinks(ct);
+            return Results.Ok(new { footerContactEmail = email, footerSocialLinks = socialLinks });
         }).AllowAnonymous();
         return api;
     }

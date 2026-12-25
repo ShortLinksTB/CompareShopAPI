@@ -189,7 +189,15 @@ public sealed class EfAdminData(CompareShopDbContext db, TimeProvider clock, IRe
     private static bool IsCategorySlugConflict(DbUpdateException exception) =>
         exception.GetBaseException() is SqlException { Number: 2601 or 2627 } sqlException &&
         sqlException.Message.Contains("IX_Categories_CountryId_Slug", StringComparison.OrdinalIgnoreCase);
-    public async Task<bool> DeleteCategory(int id, CancellationToken ct) { var rows = await db.Categories.Where(x => x.Id == id).ExecuteDeleteAsync(ct); return rows > 0; }
+    public async Task<CategoryDeleteResult> DeleteCategory(int id, CancellationToken ct)
+    {
+        var childCategoryCount = await db.Categories.CountAsync(x => x.ParentCategoryId == id, ct);
+        var productCount = await db.Products.CountAsync(x => x.CategoryId == id, ct);
+        if (childCategoryCount != 0 || productCount != 0)
+            return new CategoryDeleteResult(false, childCategoryCount, productCount);
+        var rows = await db.Categories.Where(x => x.Id == id).ExecuteDeleteAsync(ct);
+        return new CategoryDeleteResult(rows > 0, childCategoryCount, productCount);
+    }
 
     public async Task<IReadOnlyList<CategoryImportStoredCategory>> CategoryImportSnapshot(CancellationToken ct)
     {
@@ -889,9 +897,9 @@ public sealed class EfAdminData(CompareShopDbContext db, TimeProvider clock, IRe
         }
         await db.SaveChangesAsync(ct); return await Settings(ct);
     }
-    public async Task<T> ExecuteAudited<T>(string actor, string action, string resourceType, string? resourceId, Func<CancellationToken, Task<(T? Result, object? Before, object? After)>> operation, CancellationToken ct)
+    public async Task<T> ExecuteAudited<T>(string actor, string action, string resourceType, string? resourceId, Func<CancellationToken, Task<(T? Result, object? Before, object? After)>> operation, CancellationToken ct, IsolationLevel isolationLevel)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(isolationLevel, ct);
         var (result, before, after) = await operation(ct);
         if (result is null) throw new KeyNotFoundException("Resource not found.");
         var resolvedId = resourceId ?? result?.GetType().GetProperty("Id")?.GetValue(result)?.ToString();

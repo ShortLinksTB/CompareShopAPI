@@ -98,6 +98,7 @@ public sealed record AdminUser(int Id, DateTime CreatedAtUtc, IReadOnlyList<stri
 }
 public sealed record AdminFeatureFlag(int Id, string Key, bool Enabled, string? Description);
 public sealed record AdminSetting(string Key, string Value);
+public sealed record FooterSocialLinks(string? Facebook, string? Instagram, string? Linkedin);
 public sealed record PermissionsResponse(IReadOnlyList<string> Permissions);
 public sealed record Page<T>(IReadOnlyList<T> Items, int PageNumber, int PageSize, int TotalItems);
 public sealed record CategoryInput(string Slug, string Name, bool IsActive = true, int? ParentCategoryId = null, bool ClearParentCategory = false, int CountryId = 0);
@@ -565,6 +566,16 @@ public sealed class AdminService(IAdminData data, IReadOnlySet<string>? bootstra
         var settings = await data.Settings(ct);
         var value = settings.FirstOrDefault(setting => setting.Key == "footer_contact_email")?.Value;
         return string.IsNullOrEmpty(value) ? null : value;
+    }
+    public async Task<FooterSocialLinks> PublicFooterSocialLinks(CancellationToken ct)
+    {
+        var settings = await data.Settings(ct);
+        static string? PublicValue(IReadOnlyList<AdminSetting> values, string key) =>
+            values.FirstOrDefault(setting => setting.Key == key)?.Value is { Length: > 0 } value ? value : null;
+        return new FooterSocialLinks(
+            PublicValue(settings, "footer_social_facebook"),
+            PublicValue(settings, "footer_social_instagram"),
+            PublicValue(settings, "footer_social_linkedin"));
     }
     public async Task<IReadOnlyList<AdminSetting>> SaveSettings(string? s, IReadOnlyDictionary<string, string>? settings, CancellationToken ct)
     {

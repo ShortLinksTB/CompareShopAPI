@@ -77,7 +77,10 @@ public sealed class AdminFeatureFlag
 public sealed class AdminSetting
 {
     private const string FooterContactEmailKey = "footer_contact_email";
-    private static readonly HashSet<string> SupportedKeys = ["price_alert_default_threshold", "offers_display_count", FooterContactEmailKey];
+    private const string FooterSocialFacebookKey = "footer_social_facebook";
+    private const string FooterSocialInstagramKey = "footer_social_instagram";
+    private const string FooterSocialLinkedinKey = "footer_social_linkedin";
+    private static readonly HashSet<string> SupportedKeys = ["price_alert_default_threshold", "offers_display_count", FooterContactEmailKey, FooterSocialFacebookKey, FooterSocialInstagramKey, FooterSocialLinkedinKey];
 
     private AdminSetting() { }
 
@@ -102,6 +105,25 @@ public sealed class AdminSetting
 
     private static string ValidateValue(string key, string? value)
     {
+        if (key is FooterSocialFacebookKey or FooterSocialInstagramKey or FooterSocialLinkedinKey)
+        {
+            if (value is null || value.Length > 2048 || value.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+                throw new ArgumentException($"Invalid value for {key}.", nameof(value));
+            if (value.Length == 0) return value;
+            if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps
+                || string.IsNullOrEmpty(uri.Host) || !string.IsNullOrEmpty(uri.UserInfo))
+                throw new ArgumentException($"Invalid value for {key}.", nameof(value));
+            var host = uri.IdnHost;
+            var isAllowedHost = key switch
+            {
+                FooterSocialFacebookKey => IsHostOrSubdomain(host, "facebook.com") || IsHostOrSubdomain(host, "fb.com") || IsHostOrSubdomain(host, "fb.me"),
+                FooterSocialInstagramKey => IsHostOrSubdomain(host, "instagram.com"),
+                _ => IsHostOrSubdomain(host, "linkedin.com") || IsHostOrSubdomain(host, "lnkd.in")
+            };
+            if (!isAllowedHost) throw new ArgumentException($"Invalid value for {key}.", nameof(value));
+            return value;
+        }
+
         if (key == FooterContactEmailKey)
         {
             if (value is null || value.Length > 254 || value.Any(char.IsWhiteSpace) || value.Any(char.IsControl)
@@ -115,6 +137,9 @@ public sealed class AdminSetting
             throw new ArgumentException($"Invalid value for {key}.", nameof(value));
         return number.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
+
+    private static bool IsHostOrSubdomain(string host, string domain) =>
+        host.Equals(domain, StringComparison.OrdinalIgnoreCase) || host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase);
 
     private static bool IsSingleEmailAddress(string value)
     {
